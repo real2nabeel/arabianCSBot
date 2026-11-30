@@ -144,6 +144,8 @@ CLIPS_CAPTION = os.getenv(
     "{hook}\n{question}\n\n{player} on Arabian Servers · Dust2 since 2013\nJoin us: connect {server}\n\n{hashtags}",
 ).replace("\\n", "\n")   # .env values are read as written, so a typed \n becomes a real line break here
 CLIPS_HASHTAGS = os.getenv("CLIPS_HASHTAGS", "#cs16 #counterstrike #dust2 #كاونتر_سترايك").strip()
+# Added after CLIPS_HASHTAGS on TikTok only, for tags trending there.
+CLIPS_TIKTOK_HASHTAGS = os.getenv("CLIPS_TIKTOK_HASHTAGS", "#2000ThrowBack").strip()
 CLIPS_SERVER_ADDRESS = os.getenv("CLIPS_SERVER_ADDRESS", "").strip() or f"{SERVER_ADDRESS[0]}:{SERVER_ADDRESS[1]}"
 
 # Platform credentials. Meta: a never-expiring system-user token with the Page and Instagram account assigned.
