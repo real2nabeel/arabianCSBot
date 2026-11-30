@@ -27,7 +27,7 @@ from utils import clips as logic
 from utils import social
 from utils.constants import (
     ACTIVITY_UTC_OFFSET, CLIPS_APPROVER_ROLE_IDS, CLIPS_CAPTION, CLIPS_CHECK_MINUTES, CLIPS_CONTROL_DIR, CLIPS_DIR,
-    CLIPS_HASHTAGS,
+    CLIPS_HASHTAGS, CLIPS_TIKTOK_HASHTAGS,
     CLIPS_PLATFORMS, CLIPS_POST_GAP_MINUTES, CLIPS_POST_HOURS, CLIPS_POSTS_PER_DAY, CLIPS_REVIEW_CHANNEL_ID,
     CLIPS_SERVER_ADDRESS, GUILD_ID, META_GRAPH_VERSION, META_IG_ID, META_PAGE_ID, META_TOKEN, TIKTOK_CLIENT_FILE,
     TIKTOK_MODE, TIKTOK_TOKEN_FILE, YOUTUBE_PRIVACY, YOUTUBE_TOKEN_FILE, CLIPS_TIKTOK_DM_USER_IDS,
@@ -173,8 +173,9 @@ class Clips(commands.Cog):
                 continue
             row = next(r for r in approved if r["clip_id"] == clip_id)
             meta = json.loads(row["meta"])
+            hashtags = f"{CLIPS_HASHTAGS} {CLIPS_TIKTOK_HASHTAGS}" if platform == "tiktok" else CLIPS_HASHTAGS
             clip = {"meta": meta, "hq": os.path.join(CLIPS_DIR, clip_id, "hq.mp4"),
-                    "caption": logic.caption(meta, CLIPS_CAPTION, CLIPS_SERVER_ADDRESS, CLIPS_HASHTAGS)}
+                    "caption": logic.caption(meta, CLIPS_CAPTION, CLIPS_SERVER_ADDRESS, hashtags)}
             try:
                 if not os.path.isfile(clip["hq"]):
                     raise social.PostError("the video file is gone")
