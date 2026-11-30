@@ -322,9 +322,13 @@ def _shadowed(d, xy, text, font, fill):
     d.text(xy, text, font=font, fill=fill)
 
 
+# Display names for maps whose file name doesn't read well after the prefix is dropped.
+MAP_NAMES = {"de_dust2_winter16_arabian": "WINTER DUST2"}
+
+
 def map_line(map_name):
     """The line under the server name: the clip's map ("de_dust2" -> "DUST2") and the server's age."""
-    name = (map_name or "").split("_", 1)[-1].upper()
+    name = MAP_NAMES.get((map_name or "").lower()) or (map_name or "").split("_", 1)[-1].upper()
     return f"{name} · SINCE 2013" if name else "SINCE 2013"
 
 

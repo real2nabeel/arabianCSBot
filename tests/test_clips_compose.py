@@ -190,6 +190,7 @@ class TestHeadline(unittest.TestCase):
     def test_map_line(self):
         self.assertEqual(compose.map_line("de_dust2"), "DUST2 · SINCE 2013")
         self.assertEqual(compose.map_line("de_inferno"), "INFERNO · SINCE 2013")
+        self.assertEqual(compose.map_line("de_dust2_winter16_arabian"), "WINTER DUST2 · SINCE 2013")
         self.assertEqual(compose.map_line(""), "SINCE 2013")
 
 
