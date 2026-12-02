@@ -214,6 +214,8 @@ def write_config():
 
 # Console lines meaning the demo didn't load (e.g. a model the server uses that this CS doesn't have).
 FAILURE_MARKS = ("cannot continue without", "disconnecting", "couldn't open", "bad demo")
+# Warnings that contain a failure mark but don't stop playback (a map's overview image is optional).
+HARMLESS_MARKS = ("overviews/",)
 
 STEAM_LOG = os.path.expanduser(os.environ.get("CLIPS_STEAM_LOG", "~/.steam/debian-installation/logs/console_log.txt"))
 BUSY_MARK = "KickingOtherSession"   # Steam logs this while it asks whether to kick the owner's other session
@@ -340,7 +342,8 @@ def record(demo_path, start, length, out_mkv, start_timeout=400):
         text = log.new_text()
         lines = (tail + text).split("\n")
         tail = lines.pop()   # an unfinished last line is read again next time
-        failed = next((line.strip() for line in lines if any(m in line.lower() for m in FAILURE_MARKS)), None)
+        failed = next((line.strip() for line in lines if any(m in line.lower() for m in FAILURE_MARKS)
+                       and not any(h in line.lower() for h in HARMLESS_MARKS)), None)
         if failed:
             # The config keeps running after playdemo fails, so without this the error screen gets recorded.
             _run("pkill", "-x", "hl_linux")
