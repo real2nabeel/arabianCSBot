@@ -32,6 +32,8 @@ HOOKS = {
     "multikill": ["{N}: {k} kills in {s} seconds – CS 1.6", "{k} kills in {s} seconds on Dust2 – CS 1.6",
                   "{N} on Dust2 – CS 1.6"],
     "untimed": ["{k} kills – CS 1.6 Dust2", "{k}K on Dust2 – CS 1.6"],
+    "round": ["{k} kills in one round – CS 1.6", "One round, {k} kills – CS 1.6 Dust2",
+              "{k} kills in a single round on Dust2 – CS 1.6"],
     "noscope": ["No-scope {W} kill – CS 1.6", "No scope, no problem – CS 1.6 {W}"],
     "double": ["One shot, two kills – CS 1.6 {W}", "Two kills, one bullet – CS 1.6"],
     "air": ["Mid-air kill – CS 1.6", "Killed while flying – CS 1.6"],
@@ -72,7 +74,9 @@ def moment_text(meta):
     one = WEAPON_WORDS.get(weapons[0], weapons[0].upper()) if weapons and len(set(weapons)) == 1 else ""
     span = float(m.get("end") or 0) - float(m.get("start") or 0)
     all_hs = k >= 2 and int(m.get("headshots") or 0) >= k
-    if kind == "clutch":
+    if kind == "round":
+        group, ask, tag = "round", "kills", "kills"
+    elif kind == "clutch":
         group, ask, tag = "clutch", "clutch", "clutch"
     elif kind == "multikill" and span <= 0:
         group, ask, tag = "untimed", "kills", "kills"

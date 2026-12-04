@@ -53,6 +53,12 @@ class TestMomentText(unittest.TestCase):
         self.assertIn("No-scope AWP kill – CS 1.6", self.hooks(type="special", kills=1, weapons="awp", extra="noscope"))
         self.assertIn("Quad kill: 4 kills in 7.9 seconds – CS 1.6", self.hooks(weapons="ak47 ak47 deagle m4a1"))
 
+    def test_round(self):
+        self.assertEqual(self.hooks(type="round", kills=8, weapons="ak47 " * 8),
+                         {"8 kills in one round – CS 1.6", "One round, 8 kills – CS 1.6 Dust2",
+                          "8 kills in a single round on Dust2 – CS 1.6"})
+        self.assertEqual(clips.moment_text(clip(type="round", kills=7))[2], "#multikill")
+
     def test_all_headshots(self):
         self.assertIn("3 Deagle headshots in 7.9 seconds – CS 1.6",
                       self.hooks(kills=3, headshots=3, weapons="deagle deagle deagle"))

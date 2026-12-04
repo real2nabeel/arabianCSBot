@@ -271,7 +271,9 @@ def headline(moments, player):
     tags = set((m.get("extra") or "").split())
     knife = set((m.get("weapons") or "").split()) == {"knife"}
     kind = m.get("type")
-    if kind == "clutch":
+    if kind == "round":
+        parts = [(f"{kills} KILLS", True), (" · ONE ROUND", False)]
+    elif kind == "clutch":
         parts = [(f"1v{int(m.get('enemies') or 0)}", True), (" CLUTCH", False)]
     elif kind == "multikill" and streak_name(kills):
         parts = [(streak_name(kills).upper(), True)] + ([(" · KNIFE", False)] if knife else [])
@@ -369,6 +371,8 @@ def dots_image(filled, total, game_top):
     r, gap = 17, 14
     if total > 6:      # many kills: smaller dots so they keep to their corner
         r, gap = 12, 8
+    while r > 5 and total * 2 * r + (total - 1) * gap > DOTS_W - 10:   # a round clip can have 10 or more
+        r, gap = r - 1, max(3, gap - 1)
     x0 = 1080 - BAND_X - total * 2 * r - (total - 1) * gap
     y = play_y(game_top) + 14
     for i in range(total):

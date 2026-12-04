@@ -9,6 +9,8 @@ PRE_ROLL = 3.0        # seconds shown before the first kill
 POST_ROLL = 2.5       # seconds shown after the last kill
 CLUTCH_TAIL = 8.0     # a clutch can end with a defuse a few seconds after the last kill
 MAX_LENGTH = 40.0     # longest clip; a long clutch is trimmed from the start
+ROUND_MAX_LENGTH = 90.0   # longest clip of a round with ROUND_KILLS or more kills (the plugin's "round" moments)
+ROUND_KILLS = 7       # kills in one round that make it a round clip (the plugin's clips_min_round)
 MIN_LENGTH = 5.0      # anything shorter isn't worth a clip
 
 WEAPON_NAMES = {
@@ -55,6 +57,11 @@ def locate(moment, marks):
     return t - (moment["logged"] - moment["start"]), t - (moment["logged"] - moment["end"])
 
 
+def max_length(moments):
+    """Longest clip for these moments: ROUND_MAX_LENGTH when one of them is a round, else MAX_LENGTH."""
+    return ROUND_MAX_LENGTH if any(m.get("type") == "round" for m in moments) else MAX_LENGTH
+
+
 def window(moment, demo_start, demo_end, kills):
     """Clip window in demo time, built around the player's own kills in that span."""
     own = sorted(k["t"] for k in kills
@@ -64,8 +71,9 @@ def window(moment, demo_start, demo_end, kills):
     if moment["type"] == "clutch":
         last = min(max(last, demo_end), last + CLUTCH_TAIL)
     start, end = first - PRE_ROLL, last + POST_ROLL
-    if end - start > MAX_LENGTH:
-        start = end - MAX_LENGTH
+    longest = max_length([moment])
+    if end - start > longest:
+        start = end - longest
     return max(0.0, start), end
 
 
@@ -80,6 +88,8 @@ def describe(moment):
         if 0 < span <= 6:
             text += f" in {span:.1f} s"
         return text
+    if kind == "round":
+        return f"{kills} kills in one round"
     if kind == "clutch":
         enemies = moment.get("enemies") or (extra[0][2:] if extra and extra[0].startswith("1v") else "?")
         return f"1v{enemies} clutch" + (f" with {kills} kills" if kills > 1 else "")
@@ -128,8 +138,9 @@ def plan(moments, demos, top=8, min_score=30):
         last = merged[-1] if merged else None
         if last and last["demo"] == c["demo"] and last["entity"] == c["entity"] and c["start"] <= last["end"]:
             last["end"] = max(last["end"], c["end"])
-            if last["end"] - last["start"] > MAX_LENGTH:
-                last["start"] = last["end"] - MAX_LENGTH
+            longest = max_length(last["moments"] + c["moments"])
+            if last["end"] - last["start"] > longest:
+                last["start"] = last["end"] - longest
             last["score"] = max(last["score"], c["score"]) + min(last["score"], c["score"]) // 2
             last["moments"] += c["moments"]
         else:
@@ -163,6 +174,8 @@ CLUTCH_REAL = 6         # a clutch against this many or more is a real play
 CLUTCH_SMALL = 5        # per enemy for a smaller clutch
 CLUTCH_BIG = 60         # for a real one, plus CLUTCH_SMALL x2 per enemy past CLUTCH_REAL
 EXTRA_POINTS = {"noscope": 30, "double": 35, "air": 10}   # from the plugin: once each per clip
+ROUND_POINTS = 50       # a round clip showing ROUND_KILLS kills...
+ROUND_EXTRA = 25        # ...and this per kill past ROUND_KILLS
 SNIPERS = ("awp", "scout")
 
 
@@ -213,15 +226,21 @@ def what_it_shows(clip, kills):
     extras = sorted({e for m in logged for e in (m.get("extra") or "").split() if e in EXTRA_POINTS})
     clutches = [m for m in logged if m["type"] == "clutch"]
     enemies = min(len(own), max(int(m.get("enemies") or 0) for m in clutches)) if clutches else 0
-    if enemies:
+    round_clip = any(m["type"] == "round" for m in logged) and len(own) >= ROUND_KILLS
+    if round_clip:
+        kind = "round"
+    elif enemies:
         kind = "clutch"
     elif len(own) >= 3 or (len(own) == 2 and not extras):
         kind = "multikill"
     else:
         kind = "special"
     first = logged[0]
+    score = score_kills(own, enemies, extras)
+    if round_clip:
+        score += ROUND_POINTS + ROUND_EXTRA * (len(own) - ROUND_KILLS)
     return {"id": first["id"], "date": first.get("date", ""), "map": first.get("map", ""), "round": first.get("round"),
             "type": kind, "kills": len(own), "headshots": sum(1 for k in own if k["hs"]),
             "weapons": " ".join(k["w"] for k in own), "extra": " ".join(extras), "enemies": enemies,
             "start": own[0]["t"] if own else clip["start"], "end": own[-1]["t"] if own else clip["start"],
-            "score": 0 if any(k.get("vb") for k in own) else score_kills(own, enemies, extras)}   # bots: never
+            "score": 0 if any(k.get("vb") for k in own) else score}   # bots: never

@@ -43,6 +43,14 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(end - start, select.MAX_LENGTH)
         self.assertEqual(end, 72.5)
 
+    def test_round_clips_can_be_longer(self):
+        kills = [kill(t) for t in (10.0, 20.0, 30.0, 45.0, 60.0, 75.0, 94.0)]
+        start, end = select.window(moment(type="round", kills=7), 10.0, 94.0, kills)
+        self.assertEqual((start, end), (7.0, 96.5))
+        kills.append(kill(120.0))
+        start, end = select.window(moment(type="round", kills=8), 10.0, 120.0, kills)
+        self.assertEqual(end - start, select.ROUND_MAX_LENGTH)
+
     def test_never_before_demo_start(self):
         self.assertEqual(select.window(moment(), 1.0, 2.0, [kill(1.5)])[0], 0.0)
 
@@ -56,6 +64,9 @@ class TestDescribe(unittest.TestCase):
 
     def test_clutch(self):
         self.assertEqual(select.describe(moment(type="clutch", enemies=3, kills=2)), "1v3 clutch with 2 kills")
+
+    def test_round(self):
+        self.assertEqual(select.describe(moment(type="round", kills=8)), "8 kills in one round")
 
     def test_specials(self):
         self.assertEqual(select.describe(moment(type="special", kills=1, extra="noscope", weapons="awp")),
@@ -79,6 +90,18 @@ class TestPlan(unittest.TestCase):
         # The clip shows 3 of the clutch's kills: it's a 1v3 with 3 kills, scored on those.
         self.assertEqual(clips[0]["summary"], "1v3 clutch with 3 kills")
         self.assertEqual(clips[0]["score"], 3 * 10 + 15 + 3 * 10 + 3 * 5)
+
+    def test_round_merges_with_its_bursts_and_keeps_its_length(self):
+        times = [44.0, 50.0, 58.0, 66.0, 74.0, 82.0, 90.0, 98.0]
+        demo = {"map": "de_dust2", "marks": {"120000-1": 50.0, "130000-3": 100.0},
+                "kills": [kill(t) for t in times]}
+        burst = moment()
+        whole = moment(id="130000-3", type="round", kills=8, score=85, start=1000.0, end=1054.0, logged=1056.0)
+        clips = select.plan([burst, whole], {"a.dem": demo})
+        self.assertEqual(len(clips), 1)
+        self.assertEqual((clips[0]["start"], clips[0]["end"]), (41.0, 100.5))
+        self.assertEqual(clips[0]["summary"], "8 kills in one round")
+        self.assertEqual(clips[0]["moments"][0]["type"], "round")
 
     def test_best_first_low_scores_and_unknown_marks_dropped(self):
         other = moment(id="130000-3", player="Bob", entity=7, score=40, start=190.0, end=190.0, logged=196.0)
@@ -147,6 +170,22 @@ class TestWhatItShows(unittest.TestCase):
         play = select.what_it_shows(self.clip(noscope), [k(3, "awp")])
         self.assertEqual((play["type"], play["extra"], play["score"]), ("special", "air noscope", 20 + 30 + 10))
         self.assertEqual(select.describe(play), "no-scope AWP kill")
+
+    def test_round_gets_its_bonus(self):
+        whole = moment(type="round", kills=8)
+        kills = [k(t) for t in (0, 10, 20, 30, 40, 50, 60, 70)]
+        play = select.what_it_shows(self.clip(whole, end=80.0), kills)
+        self.assertEqual((play["type"], play["kills"]), ("round", 8))
+        self.assertEqual(play["score"], select.score_kills(kills) + select.ROUND_POINTS + select.ROUND_EXTRA)
+        # trimmed to fewer than ROUND_KILLS shown kills, it's no longer a round clip
+        play = select.what_it_shows(self.clip(whole, start=35.0, end=80.0), kills)
+        self.assertEqual((play["type"], play["kills"]), ("multikill", 4))
+
+    def test_round_beats_a_typical_clip(self):
+        # 7 kills spread over a minute: 7 x 10, 3 headshots +30, round +50. The nightly's median candidate is ~105.
+        spread = [k(t, hs=t in (0, 27, 54)) for t in (0, 9, 18, 27, 36, 45, 54)]
+        play = select.what_it_shows({"entity": 5, "start": 0.0, "end": 60.0, "moments": [moment(type="round")]}, spread)
+        self.assertEqual(play["score"], 150)
 
     def test_killing_a_bot_scores_zero(self):
         clutch = moment(type="clutch", enemies=4, kills=4, extra="1v4")
