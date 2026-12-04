@@ -183,6 +183,10 @@ class TestHeadline(unittest.TestCase):
         self.assertEqual(self.text(moment(type="special", kills=1, weapons="awp", extra="noscope"))[0], "NO-SCOPE")
         self.assertEqual(self.text(moment(type="special", kills=2, weapons="awp awp", extra="double"))[0], "2 FOR 1")
 
+    def test_round(self):
+        text, accent, _ = self.text(moment(type="round", kills=8, weapons="ak47 " * 8))
+        self.assertEqual((text, accent), ("8 KILLS · ONE ROUND", ["8 KILLS"]))
+
     def test_highest_score_names_the_clip(self):
         low = moment(type="special", kills=1, weapons="awp", extra="noscope", score=40)
         self.assertEqual(self.text(low, moment())[0], "QUAD KILL · KNIFE")
@@ -201,6 +205,13 @@ class TestBand(unittest.TestCase):
         band = compose.band_image(parts, details, top, logo=None)
         self.assertEqual(band.size, (1080, top))
         self.assertEqual(compose.dots_image(2, 4, top).size, (1080, top))
+
+    def test_many_dots_keep_to_their_corner(self):
+        _, _, _, top = compose.framing(True)
+        for total in (7, 11, 15):
+            img = compose.dots_image(total, total, top)
+            left = img.getbbox()[0]
+            self.assertGreaterEqual(left, 1080 - compose.BAND_X - compose.DOTS_W, total)
 
     def test_dots_fill_at_each_kill(self):
         with tempfile.TemporaryDirectory() as tmp:
