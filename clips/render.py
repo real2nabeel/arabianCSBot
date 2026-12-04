@@ -180,14 +180,22 @@ def steam_running():
     return _run("pgrep", "-x", "steam").returncode == 0
 
 
+def go_invisible():
+    """Friends see the account offline while clips render, not playing CS in the night."""
+    try:
+        _run(STEAM, "steam://friends/status/invisible", timeout=30)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def start_steam(wait=90):
-    if steam_running():
-        return
-    _run("tmux", "kill-session", "-t", "steam")
-    log = os.path.expanduser("~/clips/steam.log")
-    _run("tmux", "new-session", "-d", "-s", "steam", f"export DISPLAY={DISPLAY} PULSE_SINK={SINK} PULSE_SERVER='{os.environ.get('PULSE_SERVER', '')}'; "
-         f"{STEAM} > {log} 2>&1")
-    time.sleep(wait)
+    if not steam_running():
+        _run("tmux", "kill-session", "-t", "steam")
+        log = os.path.expanduser("~/clips/steam.log")
+        _run("tmux", "new-session", "-d", "-s", "steam", f"export DISPLAY={DISPLAY} PULSE_SINK={SINK} PULSE_SERVER='{os.environ.get('PULSE_SERVER', '')}'; "
+             f"{STEAM} > {log} 2>&1")
+        time.sleep(wait)
+    go_invisible()
 
 
 def stop_steam():
