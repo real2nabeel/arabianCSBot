@@ -258,5 +258,41 @@ class TestHudAndSounds(unittest.TestCase):
         self.assertIn(bytes([107, 13, 1]) + b"number_2\x00" + bytes([50, 225, 0]), out)
 
 
+    def test_dhud_text_matches_amxx(self):
+        # AMX Mod X's UTIL_DHudMessage: length, DRC_CMD_MESSAGE, effect, colour as b | g << 8 | r << 16, then the floats
+        # x, y, fade in, fade out, hold, fx time and the text.
+        import struct
+        line = (b"[clips] dhud t=5.00 p=3 c=0,255,0 x=-1.0000 y=0.8000 e=0 f=6.00 h=3.00 i=0.10 o=0.20"
+                b"\tREVIVING Bob")
+        want = (bytes([51, 31 + 12, 6, 0]) + struct.pack("<I", 0x00FF00)
+                + struct.pack("<6f", -1.0, 0.8, 0.1, 0.2, 3.0, 6.0) + b"REVIVING Bob\x00")
+        self.assertEqual(demo.dhud_text(demo._DHUD.search(line)), want)
+
+    def test_empty_dhud_clears_all(self):
+        line = b"[clips] dhud t=5.00 p=3 c=0,0,0 x=-1.0000 y=-1.0000 e=0 f=0.00 h=0.00 i=0.00 o=0.00\t"
+        out = demo.dhud_text(demo._DHUD.search(line))
+        self.assertEqual(len(out), 8 * 33)
+        self.assertEqual(out[:4], bytes([51, 31, 6, 0]))
+
+    def test_send_audio_and_dhud_go_back_in(self):
+        import os
+        import tempfile
+        table = bytes([39, 100, 255]) + b"SendAudio\x00"
+        lines = {1: b"\x08[clips] msg t=1.00 p=3 n=SendAudio a=1:3,7:rt/revive_start.wav,3:100\x00",
+                 2: (b"\x08[clips] dhud t=1.00 p=3 c=0,255,0 x=-1.0000 y=0.8000 e=0 f=6.00 h=3.00 i=0.10 o=0.20"
+                     b"\tREVIVING Bob\x00"
+                     b"\x08[clips] dhud t=1.00 p=4 c=0,255,0 x=-1.0000 y=0.8000 e=0 f=6.00 h=3.00 i=0.10 o=0.20"
+                     b"\tBob IS REVIVING YOU\x00")}
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = os.path.join(tmp, "a.dem"), os.path.join(tmp, "b.dem")
+            open(src, "wb").write(_demo_bytes([0.0, 0.1, 0.2], table, extra=lines))
+            demo.follow(src, dst, entity=3, t0=0, t1=1)
+            out = open(dst, "rb").read()
+        self.assertIn(bytes([100, 23, 3]) + b"rt/revive_start.wav\x00" + bytes([100, 0]), out)
+        self.assertIn(bytes([51, 31 + 12, 6, 0]), out)
+        self.assertEqual(out.count(b"REVIVING Bob\x00"), 2)          # the line and the director text
+        self.assertEqual(out.count(b"Bob IS REVIVING YOU\x00"), 1)   # someone else's: only the line
+
+
 if __name__ == "__main__":
     unittest.main()
