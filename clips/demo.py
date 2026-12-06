@@ -18,11 +18,22 @@ the window; the game obeys them because spec_autodirector is on by default), and
 into real weapon animation messages, so switching, reloading and knife attacks animate.
 
   [clips] msg t=.. p=<slot> n=<name> a=<type>:<value>,...   a message the game sent to that player only
-                                                            (SetFOV, ScreenFade, ScreenShake, Damage)
+                                                            (SetFOV, ScreenFade, ScreenShake, Damage, StatusIcon)
 
 ``follow`` rebuilds the followed player's messages byte for byte (AMX Mod X argument types, encoded the way the
 engine writes them) using the message numbers from the demo's own svc_newusermsg table, so scope zoom, flashbangs,
-grenade shake and the hit indicator show in the clip.
+grenade shake, the hit indicator and the status icons (buy zone, bomb, kill count) show in the clip, and so do the
+plugins' screen flashes sent the same way (the heal on a kill, a rank up, the heal grenade).
+
+HUD text and sounds our plugins send to one player (game server include/clips_fx.inc, Clip Highlights 1.5):
+
+  [clips] hud t=.. p=<slot, 0 = everyone> c=r,g,b x=.. y=.. e=.. f=.. h=.. i=.. o=.. n=<channel><TAB><text>
+  [clips] cmd t=.. p=<slot, 0 = everyone><TAB><sound command, e.g. spk "AQS/headshot">
+
+``follow`` puts the followed player's (and everyone's) back in the way the engine sends them: HUD text as a
+TE_TEXTMESSAGE temp entity (the game draws it in its own font: "Healed +15 HP", the damage numbers, the kill
+announcer's lines) and sounds as svc_stufftext "spk <file>", which playback runs, so the game plays the server's own
+announcer and voice files (the client has them in cstrike_downloads).
 
 ``follow`` also adds a console-only time marker ("[clipsync] <demo seconds>", a TextMsg to the console) every half
 second up to the clip's start. CS prints them to its console log while it plays the copy, so the renderer can see
@@ -41,6 +52,8 @@ SVC_WEAPONANIM = 35
 SVC_DIRECTOR = 51
 SVC_STUFFTEXT = 9
 SVC_UPDATEUSERINFO = 13
+SVC_TEMPENTITY = 23
+TE_TEXTMESSAGE = 29
 DRC_CMD_EVENT = 2
 DRC_CMD_MODE = 3
 OBS_IN_EYE = 4
@@ -50,10 +63,16 @@ _LINE = re.compile(rb"\[clips\] (mark|round|kill) ([^\x00\n]*)")
 _USERINFO = re.compile(rb"\x0d([\x00-\x3f])....(\\[^\x00]*\\name\\[^\x00]*|\\name\\[^\x00]*)\x00", re.S)
 SCAN_VERSION = 2   # bump when scan's output changes, so cached scans are made again
 _ANIM = re.compile(rb"\[clips\] anim t=[0-9.]+ p=(\d+) a=(\d+) b=(\d+)")
-_MSG = re.compile(rb"\[clips\] msg t=[0-9.]+ p=(\d+) n=(\w+) a=([-0-9.:,]*)")
+_MSG = re.compile(rb"\[clips\] msg t=[0-9.]+ p=(\d+) n=(\w+) a=([-0-9.:,A-Za-z_]*)")
+_HUD = re.compile(rb"\[clips\] hud t=[0-9.]+ p=(\d+) c=(\d+),(\d+),(\d+) x=(-?[0-9.]+) y=(-?[0-9.]+) e=(\d+) "
+                  rb"f=([0-9.]+) h=([0-9.]+) i=([0-9.]+) o=([0-9.]+) n=(\d+)\t([^\x00\n]*)")
+_CMD = re.compile(rb"\[clips\] cmd t=[0-9.]+ p=(\d+)\t([^\x00\n]*)")
+# The only commands put back: a sound by its file name (letters, digits, / . _ - and spaces for vox sentences).
+_SOUND_CMD = re.compile(r'^(spk|speak|mp3 play)\s+"?([A-Za-z0-9_/. -]+?)"?\s*$', re.I)
 # One-player messages the plugin copies to HLTV that playback shows when replayed: scope zoom, flashbang, grenade
-# shake, hit indicator. (The sniper scope's crosshair and the plant/defuse bar don't show; compose draws them.)
-PERSONAL_MSGS = ("SetFOV", "ScreenFade", "ScreenShake", "Damage")
+# shake, hit indicator, status icons. (The sniper scope's crosshair and the plant/defuse bar don't show; compose
+# draws them.)
+PERSONAL_MSGS = ("SetFOV", "ScreenFade", "ScreenShake", "Damage", "StatusIcon")
 SYNC_EVERY = 0.5          # demo seconds between time markers up to the moment
 SYNC_FINE = 0.1           # and during the moment: the renderer times the kill feed by them (render.record)
 # Replayed weapon animations go in this much later than their line. Watching in first person, CS takes the view model
@@ -203,6 +222,8 @@ def encode_args(text):
             out += struct.pack("<B", int(float(value) * 256 / 360) & 0xFF)
         elif kind == 6:                          # coord: 1/8ths of a unit
             out += struct.pack("<H", int(float(value) * 8) & 0xFFFF)
+        elif kind == 7:                          # string (StatusIcon's sprite name)
+            out += value.encode("latin1") + b"\x00"
         else:
             raise ValueError(f"unsupported argument type {kind}")
     return bytes(out)
@@ -225,6 +246,35 @@ def console_text(table, text):
     msg_id, size = table["TextMsg"]
     payload = bytes([HUD_PRINTCONSOLE]) + text.encode("latin1") + b"\x00"
     return bytes([msg_id, len(payload)]) + payload if size == 255 else b""
+
+
+def _fixed(value, scale, signed):
+    n = int(float(value) * scale)   # truncated, as the engine does
+    return struct.pack("<h", max(-32768, min(32767, n))) if signed else struct.pack("<H", max(0, min(65535, n)))
+
+
+def hud_text(m):
+    """A [clips] hud line's match -> the TE_TEXTMESSAGE the engine sends for it, as AMX Mod X's set_hudmessage does
+    (alpha 0, effect colour 255 255 250: checked against a HUD message sent to everyone in a real demo)."""
+    r, g, b = (int(m.group(i)) & 0xFF for i in (2, 3, 4))
+    x, y, effect = m.group(5), m.group(6), int(m.group(7)) & 0xFF
+    fx, hold, fade_in, fade_out, channel = m.group(8), m.group(9), m.group(10), m.group(11), int(m.group(12))
+    text = m.group(13).replace(b"\\n", b"\n")[:500]
+    out = bytes([SVC_TEMPENTITY, TE_TEXTMESSAGE, channel & 0xFF]) + _fixed(x, 8192, True) + _fixed(y, 8192, True)
+    out += bytes([effect, r, g, b, 0, 255, 255, 250, 0])
+    out += _fixed(fade_in, 256, False) + _fixed(fade_out, 256, False) + _fixed(hold, 256, False)
+    if effect == 2:
+        out += _fixed(fx, 256, False)
+    return out + text + b"\x00"
+
+
+def sound_command(text):
+    """A [clips] cmd line's command -> the svc_stufftext that plays it, or b"" for anything but a sound file."""
+    m = _SOUND_CMD.match(text.decode("latin1"))
+    if not m or ".." in m.group(2):
+        return b""
+    verb = "mp3 play" if m.group(1).lower() == "mp3 play" else "spk"
+    return bytes([SVC_STUFFTEXT]) + f'{verb} "{m.group(2).strip()}"\n'.encode("latin1") + b"\x00"
 
 
 _WEAPON = re.compile(rb"\[clips\] weapon t=[0-9.]+ p=(\d+) w=(\w+)")
@@ -324,6 +374,16 @@ def follow(src, dst, entity, t0, t1, sync_until=None, commands=None, sync_end=No
                         if int(m.group(1)) == entity and m.group(0) not in seen:
                             seen.add(m.group(0))
                             add += _user_message(table, m.group(2).decode(), m.group(3).decode())
+                if b"[clips] hud" in body:
+                    for m in _HUD.finditer(body):
+                        if int(m.group(1)) in (entity, 0) and m.group(0) not in seen:
+                            seen.add(m.group(0))
+                            add += hud_text(m)
+                if b"[clips] cmd" in body:
+                    for m in _CMD.finditer(body):
+                        if int(m.group(1)) in (entity, 0) and m.group(0) not in seen:
+                            seen.add(m.group(0))
+                            add += sound_command(m.group(2))
             if add:
                 mlen, = struct.unpack_from("<i", d, msg)
                 out += d[fs:msg] + struct.pack("<i", mlen + len(add)) + d[msg + 4:fe] + add
