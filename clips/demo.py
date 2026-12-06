@@ -64,8 +64,9 @@ _USERINFO = re.compile(rb"\x0d([\x00-\x3f])....(\\[^\x00]*\\name\\[^\x00]*|\\nam
 SCAN_VERSION = 2   # bump when scan's output changes, so cached scans are made again
 _ANIM = re.compile(rb"\[clips\] anim t=[0-9.]+ p=(\d+) a=(\d+) b=(\d+)")
 _MSG = re.compile(rb"\[clips\] msg t=[0-9.]+ p=(\d+) n=(\w+) a=([-0-9.:,A-Za-z_]*)")
-_HUD = re.compile(rb"\[clips\] hud t=[0-9.]+ p=(\d+) c=(\d+),(\d+),(\d+) x=(-?[0-9.]+) y=(-?[0-9.]+) e=(\d+) "
-                  rb"f=([0-9.]+) h=([0-9.]+) i=([0-9.]+) o=([0-9.]+) n=(\d+)\t([^\x00\n]*)")
+# x, y in 1/8192ths of the screen and the times in 1/256ths of a second, as the engine sends them.
+_HUD = re.compile(rb"\[clips\] hud t=[0-9.]+ p=(\d+) c=(\d+),(\d+),(\d+) x=(-?\d+) y=(-?\d+) e=(\d+) "
+                  rb"f=(\d+) h=(\d+) i=(\d+) o=(\d+) n=(\d+)\t([^\x00\n]*)")
 _CMD = re.compile(rb"\[clips\] cmd t=[0-9.]+ p=(\d+)\t([^\x00\n]*)")
 # The only commands put back: a sound by its file name (letters, digits, / . _ - and spaces for vox sentences).
 _SOUND_CMD = re.compile(r'^(spk|speak|mp3 play)\s+"?([A-Za-z0-9_/. -]+?)"?\s*$', re.I)
@@ -248,8 +249,8 @@ def console_text(table, text):
     return bytes([msg_id, len(payload)]) + payload if size == 255 else b""
 
 
-def _fixed(value, scale, signed):
-    n = int(float(value) * scale)   # truncated, as the engine does
+def _short(value, signed):
+    n = int(value)
     return struct.pack("<h", max(-32768, min(32767, n))) if signed else struct.pack("<H", max(0, min(65535, n)))
 
 
@@ -260,11 +261,11 @@ def hud_text(m):
     x, y, effect = m.group(5), m.group(6), int(m.group(7)) & 0xFF
     fx, hold, fade_in, fade_out, channel = m.group(8), m.group(9), m.group(10), m.group(11), int(m.group(12))
     text = m.group(13).replace(b"\\n", b"\n")[:500]
-    out = bytes([SVC_TEMPENTITY, TE_TEXTMESSAGE, channel & 0xFF]) + _fixed(x, 8192, True) + _fixed(y, 8192, True)
+    out = bytes([SVC_TEMPENTITY, TE_TEXTMESSAGE, channel & 0xFF]) + _short(x, True) + _short(y, True)
     out += bytes([effect, r, g, b, 0, 255, 255, 250, 0])
-    out += _fixed(fade_in, 256, False) + _fixed(fade_out, 256, False) + _fixed(hold, 256, False)
+    out += _short(fade_in, False) + _short(fade_out, False) + _short(hold, False)
     if effect == 2:
-        out += _fixed(fx, 256, False)
+        out += _short(fx, False)
     return out + text + b"\x00"
 
 

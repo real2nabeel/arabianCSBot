@@ -206,14 +206,14 @@ class TestHudAndSounds(unittest.TestCase):
     def test_hud_text_matches_the_engine(self):
         # A HUD message to everyone from a real demo (miscstats' last man: channel 3, effect 0):
         real = bytes.fromhex("17 1d 03 00 e0 28 0c 00 00 ff ff 00 ff ff fa 00 80 00 26 00 00 06") + b"A vs. 6 CTS\x00"
-        line = b"[clips] hud t=12.00 p=0 c=0,255,255 x=-1.000 y=0.380 e=0 f=6.00 h=6.00 i=0.50 o=0.15 n=3\tA vs. 6 CTS"
+        line = b"[clips] hud t=12.00 p=0 c=0,255,255 x=-8192 y=3112 e=0 f=1536 h=1536 i=128 o=38 n=3\tA vs. 6 CTS"
         self.assertEqual(demo.hud_text(demo._HUD.search(line)), real)
 
     def test_hud_text_effect_2_and_line_breaks(self):
-        line = b"[clips] hud t=1.00 p=4 c=1,2,3 x=0.050 y=0.500 e=2 f=0.02 h=6.00 i=0.01 o=0.10 n=1\tone\\ntwo"
+        line = b"[clips] hud t=1.00 p=4 c=1,2,3 x=409 y=4096 e=2 f=5 h=1536 i=2 o=25 n=1\tone\\ntwo"
         out = demo.hud_text(demo._HUD.search(line))
         self.assertEqual(out[:3], bytes([23, 29, 1]))
-        self.assertTrue(out.endswith(bytes([5, 0]) + b"one\ntwo\x00"))   # fx time 0.02 s = 5/256, then the text
+        self.assertTrue(out.endswith(bytes([5, 0]) + b"one\ntwo\x00"))   # fx time 5/256 s, then the text
 
     def test_sound_commands(self):
         self.assertEqual(demo.sound_command(b'SPK "AQS/headshot"'), b'\x09spk "AQS/headshot"\n\x00')
@@ -228,7 +228,7 @@ class TestHudAndSounds(unittest.TestCase):
         import os
         import tempfile
         times = [i * 0.1 for i in range(10)]
-        hud = "\x08[clips] hud t={t} p={p} c=0,255,0 x=-1.000 y=0.150 e=0 f=1.00 h=1.00 i=0.10 o=0.10 n=2\t{text}\x00"
+        hud = "\x08[clips] hud t={t} p={p} c=0,255,0 x=-8192 y=1228 e=0 f=256 h=256 i=25 o=25 n=2\t{text}\x00"
         cmd = '\x08[clips] cmd t={t} p={p}\tspk "AQS/{s}"\x00'
         lines = {2: (hud.format(t=1, p=3, text="Healed +15 HP") + hud.format(t=1, p=4, text="Healed +40 HP")).encode(),
                  3: (cmd.format(t=2, p=3, s="headshot") + cmd.format(t=2, p=5, s="humiliation")
