@@ -1,5 +1,7 @@
 """Server event logs, welcome messages, and screening-aware automatic roles."""
+import asyncio
 import logging
+import time
 
 import discord
 from discord.ext import commands
@@ -14,10 +16,60 @@ from utils.embeds import event_embed, permission_changes
 
 logger = logging.getLogger(__name__)
 
+# Role changes to one member are logged together once they stop for ROLE_LOG_QUIET seconds,
+# and at most ROLE_LOG_MAX seconds after the first one, so a quick burst sends a single log.
+ROLE_LOG_QUIET = 5
+ROLE_LOG_MAX = 30
+
 
 class ServerManagement(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self.role_bursts = {}   # member id -> pending role changes, see queue_role_log
+
+    async def cog_unload(self):
+        for member_id in list(self.role_bursts):
+            burst = self.role_bursts[member_id]
+            burst["task"].cancel()
+            await self.flush_role_log(member_id)
+
+    def queue_role_log(self, before, after):
+        """Collect a role change; one log goes out when the member's roles stop changing."""
+        burst = self.role_bursts.get(after.id)
+        if burst is None:
+            burst = self.role_bursts[after.id] = {
+                "start": {r.id for r in before.roles}, "touched": set(),
+                "first": time.monotonic(), "task": None,
+            }
+        else:
+            burst["task"].cancel()
+        burst["touched"] |= {r.id for r in before.roles} ^ {r.id for r in after.roles}
+        burst["member"] = after
+        delay = min(ROLE_LOG_QUIET, max(0, burst["first"] + ROLE_LOG_MAX - time.monotonic()))
+        burst["task"] = asyncio.create_task(self.flush_role_log(after.id, delay))
+
+    async def flush_role_log(self, member_id, delay=0):
+        if delay:
+            await asyncio.sleep(delay)
+        burst = self.role_bursts.pop(member_id, None)
+        if burst is None:
+            return
+        member = burst["member"]
+        end = {r.id for r in member.roles}
+        added, removed = end - burst["start"], burst["start"] - end
+        undone = burst["touched"] - added - removed   # changed and changed back within the burst
+
+        def mentions(ids):
+            return ", ".join(f"<@&{i}>" for i in sorted(ids))
+        changes = []
+        if added:
+            changes.append("Roles added: " + mentions(added))
+        if removed:
+            changes.append("Roles removed: " + mentions(removed))
+        if undone:
+            changes.append("Roles changed and changed back: " + mentions(undone))
+        if changes:
+            await self.send_log(member.guild, "Member updated", f"{member_profile(member)}\n" + "\n".join(changes))
 
     def enabled_guild(self, guild):
         return guild is not None and (not GUILD_ID or guild.id == GUILD_ID)
@@ -100,12 +152,8 @@ class ServerManagement(commands.Cog):
         changes = []
         if before.nick != after.nick:
             changes.append(f"Nickname: {before.nick or '(none)'} → {after.nick or '(none)'}")
-        added = set(after.roles) - set(before.roles)
-        removed = set(before.roles) - set(after.roles)
-        if added:
-            changes.append("Roles added: " + ", ".join(r.mention for r in added))
-        if removed:
-            changes.append("Roles removed: " + ", ".join(r.mention for r in removed))
+        if {r.id for r in before.roles} != {r.id for r in after.roles}:
+            self.queue_role_log(before, after)
         if before.timed_out_until != after.timed_out_until:
             changes.append(f"Timeout: {after.timed_out_until or 'removed'}")
         if changes:

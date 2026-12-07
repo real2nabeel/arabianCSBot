@@ -5,7 +5,7 @@ from discord.ext import commands
 from discord.ui import View, button
 
 from utils.embeds import make_embed, BRAND_COLOR
-from utils.constants import SERVER_ADDRESS
+from utils.constants import SERVER_ADDRESS, SPECTATOR_BOT_NAMES
 from utils.database import (
     SEARCH_LIMIT, TOP_PAGE_SIZE, WEAPON_COLUMNS, WEAPON_LOOKUP, format_played_time,
 )
@@ -304,8 +304,9 @@ class CsLogic(commands.Cog):
                 "⚠️ The game server is unreachable right now.", ephemeral=True)
             return
 
-        # Drop still-connecting players (empty name); show top fraggers first.
-        players = [p for p in players if p.name.strip()]
+        # Drop still-connecting players (empty name) and the spectator bots; show top fraggers first.
+        players = [p for p in players
+                   if p.name.strip() and p.name.strip() not in SPECTATOR_BOT_NAMES]
         players.sort(key=lambda p: p.score, reverse=True)
 
         if not players:

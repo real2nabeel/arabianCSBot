@@ -1,4 +1,5 @@
 """Offline tests for logs, welcome formatting, and automatic role boundaries."""
+import asyncio
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
@@ -6,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 from discord.ext import commands
 
+from cogs import server_management
 from cogs.server_management import ServerManagement
 from utils.server_management import safe_auto_role, welcome_text, log_code_block, message_log_embed
 
@@ -114,6 +116,72 @@ class EventTests(IsolatedAsyncioTestCase):
         self.assertIs(kwargs["embed"], embed)
         self.assertEqual(kwargs["allowed_mentions"].to_dict()["parse"], [])
 
+
+class RoleLogBurstTests(IsolatedAsyncioTestCase):
+    """Quick role changes to one member are sent as one log."""
+
+    def setUp(self):
+        self.guild = SimpleNamespace(id=100)
+        self.cog = ServerManagement(SimpleNamespace())
+        self.cog.send_log = AsyncMock()
+        # patch the module object itself: RegistrationTests unloads the extension, which drops it from sys.modules
+        self.patches = [patch.object(server_management, "GUILD_ID", 100),
+                        patch.object(server_management, "ROLE_LOG_QUIET", 0.05),
+                        patch.object(server_management, "ROLE_LOG_MAX", 0.2)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def member(self, member_id, *role_ids):
+        return SimpleNamespace(guild=self.guild, id=member_id, display_name="Player", pending=False, nick=None,
+                               timed_out_until=None, roles=[SimpleNamespace(id=i) for i in role_ids])
+
+    async def change(self, *states, member_id=20, gap=0.01):
+        for before, after in zip(states, states[1:]):
+            await self.cog.on_member_update(self.member(member_id, *before), self.member(member_id, *after))
+            await asyncio.sleep(gap)
+
+    async def test_quick_changes_send_one_log(self):
+        await self.change((1,), (1, 2), (1, 2, 3), (2, 3))
+        await asyncio.sleep(0.1)
+        self.cog.send_log.assert_awaited_once()
+        text = self.cog.send_log.call_args.args[2]
+        self.assertIn("Roles added: <@&2>, <@&3>", text)
+        self.assertIn("Roles removed: <@&1>", text)
+
+    async def test_role_added_and_removed_again_is_still_logged_once(self):
+        await self.change((), (5,), ())
+        await asyncio.sleep(0.1)
+        self.cog.send_log.assert_awaited_once()
+        text = self.cog.send_log.call_args.args[2]
+        self.assertIn("changed back: <@&5>", text)
+        self.assertNotIn("Roles added", text)
+
+    async def test_members_are_logged_separately(self):
+        await self.change((), (1,), member_id=20)
+        await self.change((), (1,), member_id=21)
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.cog.send_log.await_count, 2)
+
+    async def test_slow_changes_are_separate_logs(self):
+        await self.change((), (1,), (1, 2), gap=0.1)
+        self.assertEqual(self.cog.send_log.await_count, 2)
+
+    async def test_constant_changes_flush_at_the_cap(self):
+        states = [(i % 2 and (1,)) or () for i in range(12)]
+        await self.change(*states, gap=0.03)   # over 0.3 s of changes, each inside the quiet window
+        self.assertGreaterEqual(self.cog.send_log.await_count, 1)   # logged before the changes stopped
+        await asyncio.sleep(0.1)
+        self.assertLessEqual(self.cog.send_log.await_count, 3)      # 11 changes, a log per cap at most
+
+    async def test_unload_sends_pending_log(self):
+        await self.change((), (1,))
+        await self.cog.cog_unload()
+        self.cog.send_log.assert_awaited_once()
+        self.assertEqual(self.cog.role_bursts, {})
 
 
 class RegistrationTests(IsolatedAsyncioTestCase):
