@@ -30,6 +30,10 @@ SERVER_ADDRESS = (
     int(os.getenv("SERVER_PORT", "27015")),
 )
 
+# Spectators that are always connected and aren't players: the HLTV that records
+# clips and the advert bot. /online leaves them out.
+SPECTATOR_BOT_NAMES = {"arabian-servers.com", "commands /skins /sp /stats"}
+
 # --- MySQL rank databases ------------------------------------------------- #
 # Two schemas live on the same MySQL server, sharing host/credentials:
 #   * the LIVE ranking   (current season)  -> DB_NAME_LIVE   (default "liverank")
