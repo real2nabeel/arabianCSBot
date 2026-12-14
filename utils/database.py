@@ -1010,6 +1010,27 @@ class Database:
             (guild_id, level),
         )
 
+    async def ensure_rank_roles_schema(self):
+        """Which Discord role stands for which in-game rank level."""
+        await self.execute(
+            "CREATE TABLE IF NOT EXISTS rank_roles ("
+            "  guild_id BIGINT UNSIGNED NOT NULL,"
+            "  level INT UNSIGNED NOT NULL,"
+            "  role_id BIGINT UNSIGNED NOT NULL,"
+            "  PRIMARY KEY (guild_id, level)"
+            ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        )
+
+    async def list_rank_roles(self, guild_id):
+        rows = await self.fetch_all(
+            "SELECT level, role_id FROM rank_roles WHERE guild_id = %s", (guild_id,))
+        return {int(r["level"]): int(r["role_id"]) for r in rows}
+
+    async def set_rank_role(self, guild_id, level, role_id):
+        await self.execute(
+            "REPLACE INTO rank_roles (guild_id, level, role_id) VALUES (%s, %s, %s)",
+            (guild_id, level, role_id))
+
     async def list_level_roles(self, guild_id):
         """All configured tiers for a guild, ordered by level ascending."""
         return await self.fetch_all(
