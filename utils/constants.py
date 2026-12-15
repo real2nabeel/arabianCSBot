@@ -36,13 +36,13 @@ SPECTATOR_BOT_NAMES = {"arabian-servers.com", "commands /skins /sp /stats"}
 
 # --- MySQL rank databases ------------------------------------------------- #
 # Two schemas live on the same MySQL server, sharing host/credentials:
-#   * the LIVE ranking   (current season)  -> DB_NAME_LIVE   (default "liverank")
-#   * the HISTORICAL rank (all-time/legacy) -> DB_NAME        (default "rankTest")
-# The rank_system tables are structurally identical, so the same query layer is
-# reused, just pointed at a different database name. The weapon_kills tables
-# differ: rankTest (history) has a Nick column and per-weapon "<Weapon> HS"
-# headshot columns; liverank (live) has neither. The query layer accounts for
-# this (see Database.get_top_weapon / get_weapon_breakdown).
+#   * the LIVE ranking   (current season)  -> DB_NAME_LIVE   (default "ranks_seasonal")
+#   * the HISTORICAL rank (every season)    -> DB_NAME        (default "ranks_career")
+# Both are views over the players database in the old rank_system/weapon_kills
+# shape, so the same query layer reads either. Only the career weapon_kills has
+# the per-weapon "<Weapon> HS" headshot columns; the query layer checks for them
+# (see Database.get_top_weapon / get_weapon_breakdown).
+# DB_NAME_PLAYERS is the players database itself, used for Discord account links.
 _DB_BASE = {
     "host": os.getenv("DB_HOST", "127.0.0.1"),
     "port": int(os.getenv("DB_PORT", "3306")),
@@ -50,8 +50,9 @@ _DB_BASE = {
     "password": os.getenv("DB_PASSWORD", ""),
 }
 
-DB_CONFIG_LIVE = {**_DB_BASE, "db": os.getenv("DB_NAME_LIVE", "liverank")}
-DB_CONFIG_HISTORY = {**_DB_BASE, "db": os.getenv("DB_NAME", "rankTest")}
+DB_CONFIG_LIVE = {**_DB_BASE, "db": os.getenv("DB_NAME_LIVE", "ranks_seasonal")}
+DB_CONFIG_HISTORY = {**_DB_BASE, "db": os.getenv("DB_NAME", "ranks_career")}
+DB_CONFIG_PLAYERS = {**_DB_BASE, "db": os.getenv("DB_NAME_PLAYERS", "players")}
 
 # Backwards-compatible default (live) for any single-DB callers.
 DB_CONFIG = DB_CONFIG_LIVE
@@ -62,6 +63,12 @@ DB_CONFIG = DB_CONFIG_LIVE
 # (discord_xp, level_roles) live in their own schema by default so bot state is
 # never mixed into the game ranking data; point it elsewhere with DB_NAME_BOT.
 DB_CONFIG_BOT = {**_DB_BASE, "db": os.getenv("DB_NAME_BOT", "arabianbot")}
+
+# Roles for Discord activity levels (/levelrole). Off: members get the in-game
+# rank role of their linked account instead (cogs/accounts.py).
+LEVEL_ROLES_ENABLED = os.getenv("LEVEL_ROLES_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+# How often linked members' rank roles are brought up to date.
+RANK_ROLE_SYNC_MINUTES = max(1, int(os.getenv("RANK_ROLE_SYNC_MINUTES", "5")))
 
 # Text XP: a random amount in [min, max] per qualifying message, granted at most
 # once per TEXT_XP_COOLDOWN seconds per user. Messages shorter than

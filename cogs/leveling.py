@@ -19,6 +19,7 @@ from utils.constants import (
     TEXT_XP_MIN, TEXT_XP_MAX, TEXT_XP_COOLDOWN, MIN_MESSAGE_LENGTH,
     VOICE_XP_PER_TICK, VOICE_TICK_SECONDS, VOICE_MIN_HUMANS,
     XP_EXCLUDED_CHANNELS, LEVELUP_CHANNEL_ID, LOGGING_CHANNEL_ID,
+    LEVEL_ROLES_ENABLED,
 )
 from utils.embeds import make_embed, BRAND_COLOR
 from utils.database import format_played_time
@@ -156,6 +157,8 @@ class Leveling(commands.Cog):
         """Grant the highest configured tier the member qualifies for and strip
         the lower configured tiers. Returns the granted role (if any) for the
         announcement, or None."""
+        if not LEVEL_ROLES_ENABLED:
+            return None
         tiers = await self.db.list_level_roles(member.guild.id)
         if not tiers:
             return None
@@ -196,6 +199,8 @@ class Leveling(commands.Cog):
     async def _current_rank_role(self, guild, level):
         """The highest configured tier role the given level qualifies for, or
         None. Used for display on the rank card."""
+        if not LEVEL_ROLES_ENABLED:
+            return None
         tiers = await self.db.list_level_roles(guild.id)
         qualifying = [t for t in tiers if t["level"] <= level]
         if not qualifying:

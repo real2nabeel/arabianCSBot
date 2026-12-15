@@ -4,7 +4,7 @@ import discord
 from discord.ext import commands
 
 from utils.constants import (
-    TOKEN, GUILD_ID, DB_CONFIG_LIVE, DB_CONFIG_HISTORY, DB_CONFIG_BOT,
+    TOKEN, GUILD_ID, DB_CONFIG_LIVE, DB_CONFIG_HISTORY, DB_CONFIG_BOT, DB_CONFIG_PLAYERS,
 )
 from utils.database import Database
 
@@ -25,6 +25,8 @@ class ArabianBot(commands.Bot):
         # Bot-owned schema for the Discord activity leveling system (XP, level
         # roles) — kept separate from the game ranking data.
         self.db_bot = Database(DB_CONFIG_BOT)
+        # Players database: account links and rank roles.
+        self.db_players = Database(DB_CONFIG_PLAYERS)
         # Default alias kept for any code that just wants "the" DB (live).
         self.db = self.db_live
 
@@ -36,6 +38,8 @@ class ArabianBot(commands.Bot):
         await self.db_bot.ensure_database_exists()
         await self.db_bot.connect()
         await self.db_bot.ensure_leveling_schema()
+        await self.db_bot.ensure_rank_roles_schema()
+        await self.db_players.connect()
 
         for filename in os.listdir("./cogs"):
             if filename.endswith(".py"):
@@ -62,6 +66,7 @@ class ArabianBot(commands.Bot):
         await self.db_live.close()
         await self.db_history.close()
         await self.db_bot.close()
+        await self.db_players.close()
         await super().close()
 
 
