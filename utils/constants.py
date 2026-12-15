@@ -93,6 +93,9 @@ def _id_list_env(name):
 
 XP_EXCLUDED_CHANNELS = _id_list_env("XP_EXCLUDED_CHANNELS")
 
+# Discord user IDs (besides the server owner) allowed to run /rankroles create.
+RANK_ROLES_USER_IDS = _id_list_env("RANK_ROLES_USER_IDS")
+
 # Channel to announce level-ups in. If 0/unset, the bot replies in the channel
 # where the message that triggered the level-up was sent (and stays silent for
 # voice level-ups).
