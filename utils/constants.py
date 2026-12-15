@@ -62,7 +62,15 @@ DB_CONFIG = DB_CONFIG_LIVE
 # completely separate from the in-game CS 1.6 rank/XP. The bot's leveling tables
 # (discord_xp, level_roles) live in their own schema by default so bot state is
 # never mixed into the game ranking data; point it elsewhere with DB_NAME_BOT.
-DB_CONFIG_BOT = {**_DB_BASE, "db": os.getenv("DB_NAME_BOT", "arabianbot")}
+# DB_BOT_HOST / DB_BOT_PORT / DB_BOT_USER / DB_BOT_PASSWORD put that schema on a
+# different MySQL server; each one left unset uses the shared DB_* value.
+DB_CONFIG_BOT = {
+    "host": os.getenv("DB_BOT_HOST") or _DB_BASE["host"],
+    "port": int(os.getenv("DB_BOT_PORT") or _DB_BASE["port"]),
+    "user": os.getenv("DB_BOT_USER") or _DB_BASE["user"],
+    "password": os.getenv("DB_BOT_PASSWORD") or _DB_BASE["password"],
+    "db": os.getenv("DB_NAME_BOT", "arabianbot"),
+}
 
 # Roles for Discord activity levels (/levelrole). Off: members get the in-game
 # rank role of their linked account instead (cogs/accounts.py).
