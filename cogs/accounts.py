@@ -2,11 +2,11 @@
 
 A player with a game account types /discord in game and gets a 6-character
 code (valid 10 minutes). /link <code> here ties that account to the member.
-Linked members get one role for their current-season rank, kept up to date
-every few minutes. Rank roles are found by name (a role named like the rank,
-any capitalisation), or made with /rankroles create (server owner and
-RANK_ROLES_USER_IDS), which
-remembers them so they can be renamed afterwards.
+Linked members get one role for their rank tier this season (Bronze I ..
+Legend, see utils/tiers.py), kept up to date every few minutes; Unranked
+members get none. Tier roles are found by name (any capitalisation), or made
+with /rankroles create (server owner and RANK_ROLES_USER_IDS), which remembers
+them so they can be renamed afterwards.
 """
 
 import re
@@ -17,13 +17,17 @@ from discord.ext import commands, tasks
 
 from utils.constants import RANK_ROLE_SYNC_MINUTES, RANK_ROLES_USER_IDS
 from utils.embeds import make_embed
+from utils.tiers import TIER_NAMES, row_tier, tier_name
 
 CODE_RE = re.compile(r"^[A-Z0-9]{6}$")
 
 
+TIER_COLUMNS = "username, discord_id, level, rounds, min_rounds, place, ranked"
+
+
 def _role_key(name):
-    """Rank name as roles are matched: any capitalisation, the old "Guradian" typo or not."""
-    return " ".join(name.lower().replace("guradian", "guardian").split())
+    """Tier name as roles are matched: any capitalisation and spacing."""
+    return " ".join(name.lower().split())
 
 
 class Accounts(commands.Cog):
@@ -82,10 +86,10 @@ class Accounts(commands.Cog):
             return
 
         account = await self.seasonal.fetch_one(
-            "SELECT username, level, rank_name FROM accounts WHERE account_id = %s", (row["account_id"],))
-        await self._sync_member(interaction.guild, interaction.user.id, account["level"] if account else 0)
+            f"SELECT {TIER_COLUMNS} FROM account_tiers WHERE account_id = %s", (row["account_id"],))
+        await self._sync_member(interaction.guild, interaction.user.id, row_tier(account) if account else 0)
         name = account["username"] if account else "your account"
-        await interaction.followup.send(f"Linked to **{name}**. Your rank role follows your in-game rank.",
+        await interaction.followup.send(f"Linked to **{name}**. Your rank role follows your in-game rank title.",
                                         ephemeral=True)
 
     @app_commands.command(name="unlink", description="Unlink your game account from your Discord")
@@ -102,33 +106,34 @@ class Accounts(commands.Cog):
     # ------------------------------------------------------------------ #
     # /rank
     # ------------------------------------------------------------------ #
-    @app_commands.command(name="rank", description="Season rank of a game account (yours if left empty)")
+    @app_commands.command(name="rank", description="Rank title of a game account this season (yours if left empty)")
     @app_commands.describe(username="Account username", member="A member with a linked account")
     async def rank(self, interaction: discord.Interaction, username: str = None,
                    member: discord.Member = None):
         await interaction.response.defer()
         if username:
             row = await self.seasonal.fetch_one(
-                "SELECT username, xp, level, rank_name, discord_id FROM accounts WHERE username = %s", (username,))
+                f"SELECT {TIER_COLUMNS} FROM account_tiers WHERE username = %s", (username,))
             missing = f"No account named **{username}**."
         else:
             who = member or interaction.user
             row = await self.seasonal.fetch_one(
-                "SELECT username, xp, level, rank_name, discord_id FROM accounts WHERE discord_id = %s", (who.id,))
+                f"SELECT {TIER_COLUMNS} FROM account_tiers WHERE discord_id = %s", (who.id,))
             missing = ("You have not linked a game account. Type /discord in game, then /link here."
                        if who == interaction.user else f"**{who.display_name}** has not linked a game account.")
         if not row:
             await interaction.followup.send(missing, ephemeral=True)
             return
 
-        nxt = await self.seasonal.fetch_one(
-            "SELECT name, xp FROM rank_levels WHERE level = %s", (int(row["level"]) + 1,))
+        tier = row_tier(row)
+        rounds, need = int(row["rounds"]), int(row["min_rounds"])
         embed = make_embed(section="Game account", title=f"🎖️ {row['username']}",
-                           description=f"**{row['rank_name'] if row['level'] else 'Unranked'}** this season")
-        embed.add_field(name="⭐ XP", value=f"{int(row['xp']):,}", inline=True)
+                           description=f"**{tier_name(tier)}** this season")
         embed.add_field(name="🎮 Level", value=str(row["level"]), inline=True)
-        if nxt:
-            embed.add_field(name="⏭️ Next rank", value=f"{nxt['name']} at {int(nxt['xp']):,} XP", inline=True)
+        if tier:
+            embed.add_field(name="🏆 Place", value=f"{int(row['place'])} of {int(row['ranked'])} ranked", inline=True)
+        else:
+            embed.add_field(name="⏳ Rounds", value=f"{min(rounds, need)} / {need} to get a rank title", inline=True)
         if row["discord_id"]:
             embed.add_field(name="Discord", value=f"<@{row['discord_id']}>", inline=False)
         await interaction.followup.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
@@ -138,7 +143,7 @@ class Accounts(commands.Cog):
     # ------------------------------------------------------------------ #
     rankroles = app_commands.Group(name="rankroles", description="In-game rank roles")
 
-    @rankroles.command(name="create", description="Create the missing in-game rank roles")
+    @rankroles.command(name="create", description="Create the missing rank title roles")
     async def rankroles_create(self, interaction: discord.Interaction):
         if interaction.user.id != interaction.guild.owner_id and interaction.user.id not in RANK_ROLES_USER_IDS:
             await interaction.response.send_message("You are not allowed to do this.", ephemeral=True)
@@ -146,15 +151,15 @@ class Accounts(commands.Cog):
         await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
         known = await self._rank_roles(guild)
-        ranks = await self.seasonal.fetch_all("SELECT level, name FROM rank_levels WHERE level > 0 ORDER BY level")
         made = []
         try:
-            for r in ranks:
-                if guild.get_role(known.get(int(r["level"]), 0)):
-                    await self.bot.db_bot.set_rank_role(guild.id, int(r["level"]), known[int(r["level"])])
+            # Best first: a new role goes in at the bottom, so Legend ends up on top.
+            for tier in range(len(TIER_NAMES), 0, -1):
+                if guild.get_role(known.get(tier, 0)):
+                    await self.bot.db_bot.set_rank_role(guild.id, tier, known[tier])
                     continue
-                role = await guild.create_role(name=r["name"], reason="In-game rank role")
-                await self.bot.db_bot.set_rank_role(guild.id, int(r["level"]), role.id)
+                role = await guild.create_role(name=tier_name(tier), hoist=True, reason="Rank title role")
+                await self.bot.db_bot.set_rank_role(guild.id, tier, role.id)
                 made.append(role.name)
         except discord.Forbidden:
             await interaction.followup.send("I need the Manage Roles permission.", ephemeral=True)
@@ -184,37 +189,36 @@ class Accounts(commands.Cog):
         if not roles:
             return
         rows = await self.seasonal.fetch_all(
-            "SELECT discord_id, level FROM accounts WHERE discord_id IS NOT NULL")
-        wanted = {int(r["discord_id"]): int(r["level"]) for r in rows}
+            f"SELECT {TIER_COLUMNS} FROM account_tiers WHERE discord_id IS NOT NULL")
+        wanted = {int(r["discord_id"]): row_tier(r) for r in rows}
         holders = {m.id for rid in roles.values() if (role := guild.get_role(rid)) for m in role.members}
         for member_id in holders | wanted.keys():
             await self._sync_member(guild, member_id, wanted.get(member_id, 0), roles)
 
     async def _rank_roles(self, guild):
-        """level -> role id: roles saved by /rankroles create, else a role with the rank's name."""
+        """tier -> role id: roles saved by /rankroles create, else a role with the tier's name."""
         saved = await self.bot.db_bot.list_rank_roles(guild.id)
-        roles = {lvl: rid for lvl, rid in saved.items() if guild.get_role(rid)}
+        roles = {tier: rid for tier, rid in saved.items() if 1 <= tier <= len(TIER_NAMES) and guild.get_role(rid)}
         by_name = {_role_key(r.name): r.id for r in guild.roles}
-        for r in await self.seasonal.fetch_all("SELECT level, name FROM rank_levels WHERE level > 0"):
-            lvl = int(r["level"])
-            if lvl not in roles and _role_key(r["name"]) in by_name:
-                roles[lvl] = by_name[_role_key(r["name"])]
+        for tier, name in enumerate(TIER_NAMES, start=1):
+            if tier not in roles and _role_key(name) in by_name:
+                roles[tier] = by_name[_role_key(name)]
         return roles
 
-    async def _sync_member(self, guild, member_id, level, roles=None):
-        """Give the member the role of their rank level and take any other rank role away."""
+    async def _sync_member(self, guild, member_id, tier, roles=None):
+        """Give the member the role of their tier and take any other tier role away (Unranked: none)."""
         if roles is None:
             roles = await self._rank_roles(guild)
         member = guild.get_member(member_id)
         if member is None or not roles:
             return
-        target = guild.get_role(roles.get(level, 0))
+        target = guild.get_role(roles.get(tier, 0))
         extra = [r for r in member.roles if r.id in roles.values() and r != target]
         try:
             if extra:
-                await member.remove_roles(*extra, reason="In-game rank changed")
+                await member.remove_roles(*extra, reason="Rank title changed")
             if target and target not in member.roles:
-                await member.add_roles(target, reason="In-game rank")
+                await member.add_roles(target, reason="Rank title")
         except discord.HTTPException:
             pass
 
