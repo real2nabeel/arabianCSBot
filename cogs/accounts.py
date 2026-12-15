@@ -4,7 +4,8 @@ A player with a game account types /discord in game and gets a 6-character
 code (valid 10 minutes). /link <code> here ties that account to the member.
 Linked members get one role for their current-season rank, kept up to date
 every few minutes. Rank roles are found by name (a role named like the rank,
-any capitalisation), or made with /rankroles create (server owner), which
+any capitalisation), or made with /rankroles create (server owner and
+RANK_ROLES_USER_IDS), which
 remembers them so they can be renamed afterwards.
 """
 
@@ -14,7 +15,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from utils.constants import RANK_ROLE_SYNC_MINUTES
+from utils.constants import RANK_ROLE_SYNC_MINUTES, RANK_ROLES_USER_IDS
 from utils.embeds import make_embed
 
 CODE_RE = re.compile(r"^[A-Z0-9]{6}$")
@@ -133,15 +134,14 @@ class Accounts(commands.Cog):
         await interaction.followup.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
 
     # ------------------------------------------------------------------ #
-    # /rankroles create  (server owner)
+    # /rankroles create  (server owner and RANK_ROLES_USER_IDS)
     # ------------------------------------------------------------------ #
-    rankroles = app_commands.Group(name="rankroles", description="In-game rank roles",
-                                   default_permissions=discord.Permissions(administrator=True))
+    rankroles = app_commands.Group(name="rankroles", description="In-game rank roles")
 
-    @rankroles.command(name="create", description="Create the missing in-game rank roles (server owner only)")
+    @rankroles.command(name="create", description="Create the missing in-game rank roles")
     async def rankroles_create(self, interaction: discord.Interaction):
-        if interaction.user.id != interaction.guild.owner_id:
-            await interaction.response.send_message("Only the server owner can do this.", ephemeral=True)
+        if interaction.user.id != interaction.guild.owner_id and interaction.user.id not in RANK_ROLES_USER_IDS:
+            await interaction.response.send_message("You are not allowed to do this.", ephemeral=True)
             return
         await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
