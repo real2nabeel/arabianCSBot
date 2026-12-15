@@ -167,6 +167,7 @@ All settings are provided through environment variables (see `.env.example`):
 | `SERVER_IP` / `SERVER_PORT` | CS 1.6 game server address (for live player count) |
 | `DB_HOST` / `DB_PORT` | MySQL host and port |
 | `DB_USER` / `DB_PASSWORD` | MySQL credentials |
+| `DB_BOT_HOST` / `DB_BOT_PORT` / `DB_BOT_USER` / `DB_BOT_PASSWORD` | Optional: the bot schema (`DB_NAME_BOT`) on another MySQL server; unset values fall back to the `DB_*` ones |
 | `DB_NAME` | Rank database name |
 
 ## Server management
