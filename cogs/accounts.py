@@ -3,8 +3,9 @@
 A player with a game account types /discord in game and gets a 6-character
 code (valid 10 minutes). /link <code> here ties that account to the member.
 Linked members get one role for their current-season rank, kept up to date
-every few minutes. The server owner creates the rank roles once with
-/rankroles create; they can be renamed, recoloured and moved afterwards.
+every few minutes. Rank roles are found by name (a role named like the rank,
+any capitalisation), or made with /rankroles create (server owner), which
+remembers them so they can be renamed afterwards.
 """
 
 import re
@@ -17,6 +18,11 @@ from utils.constants import RANK_ROLE_SYNC_MINUTES
 from utils.embeds import make_embed
 
 CODE_RE = re.compile(r"^[A-Z0-9]{6}$")
+
+
+def _role_key(name):
+    """Rank name as roles are matched: any capitalisation, the old "Guradian" typo or not."""
+    return " ".join(name.lower().replace("guradian", "guardian").split())
 
 
 class Accounts(commands.Cog):
@@ -139,12 +145,13 @@ class Accounts(commands.Cog):
             return
         await interaction.response.defer(ephemeral=True)
         guild = interaction.guild
-        known = await self.bot.db_bot.list_rank_roles(guild.id)
+        known = await self._rank_roles(guild)
         ranks = await self.seasonal.fetch_all("SELECT level, name FROM rank_levels WHERE level > 0 ORDER BY level")
         made = []
         try:
             for r in ranks:
                 if guild.get_role(known.get(int(r["level"]), 0)):
+                    await self.bot.db_bot.set_rank_role(guild.id, int(r["level"]), known[int(r["level"])])
                     continue
                 role = await guild.create_role(name=r["name"], reason="In-game rank role")
                 await self.bot.db_bot.set_rank_role(guild.id, int(r["level"]), role.id)
@@ -173,7 +180,7 @@ class Accounts(commands.Cog):
         await self.bot.wait_until_ready()
 
     async def _sync_guild(self, guild):
-        roles = await self.bot.db_bot.list_rank_roles(guild.id)
+        roles = await self._rank_roles(guild)
         if not roles:
             return
         rows = await self.seasonal.fetch_all(
@@ -183,10 +190,21 @@ class Accounts(commands.Cog):
         for member_id in holders | wanted.keys():
             await self._sync_member(guild, member_id, wanted.get(member_id, 0), roles)
 
+    async def _rank_roles(self, guild):
+        """level -> role id: roles saved by /rankroles create, else a role with the rank's name."""
+        saved = await self.bot.db_bot.list_rank_roles(guild.id)
+        roles = {lvl: rid for lvl, rid in saved.items() if guild.get_role(rid)}
+        by_name = {_role_key(r.name): r.id for r in guild.roles}
+        for r in await self.seasonal.fetch_all("SELECT level, name FROM rank_levels WHERE level > 0"):
+            lvl = int(r["level"])
+            if lvl not in roles and _role_key(r["name"]) in by_name:
+                roles[lvl] = by_name[_role_key(r["name"])]
+        return roles
+
     async def _sync_member(self, guild, member_id, level, roles=None):
         """Give the member the role of their rank level and take any other rank role away."""
         if roles is None:
-            roles = await self.bot.db_bot.list_rank_roles(guild.id)
+            roles = await self._rank_roles(guild)
         member = guild.get_member(member_id)
         if member is None or not roles:
             return
