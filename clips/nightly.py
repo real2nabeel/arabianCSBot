@@ -200,8 +200,8 @@ def scan_demos(demos_dir):
         cache = path + ".scan.json"
         info = None
         if os.path.exists(cache) and os.path.getmtime(cache) >= os.path.getmtime(path):
-            info = json.load(open(cache, encoding="utf8"))
-            if "error" not in info and info.get("version") != demo.SCAN_VERSION:
+            info = read_scan_cache(cache)
+            if info is not None and "error" not in info and info.get("version") != demo.SCAN_VERSION:
                 info = None
         if info is None:
             try:
@@ -209,7 +209,7 @@ def scan_demos(demos_dir):
             except demo.DemoError as e:
                 say(f"skipping {name}: {e}")
                 info = {"error": str(e)}   # remembered, so an unusable demo is reported once
-            json.dump(info, open(cache, "w", encoding="utf8"))
+            write_json(cache, info)
         if "error" not in info:
             out[path] = info
     return out
@@ -261,11 +261,29 @@ def make_clip(clip, info, done):
     say(f"made {key}: {clip['player']} - {clip['summary']} ({length:.0f} s, recorded in {took:.0f} s)")
 
 
+def write_json(path, obj, **kw):
+    """Write the whole file or nothing, so a crash never leaves an empty or cut-off file."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf8") as f:
+        json.dump(obj, f, **kw)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def read_scan_cache(cache):
+    """Cached scan result, or None when it is missing or unreadable (then the demo is scanned again)."""
+    try:
+        with open(cache, encoding="utf8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
 def write_status(**fields):
     os.makedirs(CONTROL, exist_ok=True)
-    tmp = os.path.join(CONTROL, "status.json.tmp")
-    json.dump(fields, open(tmp, "w", encoding="utf8"), ensure_ascii=False)
-    os.replace(tmp, os.path.join(CONTROL, "status.json"))
+    write_json(os.path.join(CONTROL, "status.json"), fields, ensure_ascii=False)
 
 
 def main():
@@ -332,11 +350,10 @@ def write_queue(demos):
     kept = {p: i for p, i in demos.items() if os.path.exists(p)}
     clips = [c for c in select.plan(load_moments(), kept, top=10_000, min_score=MIN_SCORE) if c["key"] not in done]
     os.makedirs(CONTROL, exist_ok=True)
-    tmp = os.path.join(CONTROL, "queue.json.tmp")
-    json.dump({"updated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-               "clips": [{k: c.get(k) for k in QUEUE_FIELDS} for c in clips]},
-              open(tmp, "w", encoding="utf8"), ensure_ascii=False)
-    os.replace(tmp, os.path.join(CONTROL, "queue.json"))
+    write_json(os.path.join(CONTROL, "queue.json"),
+               {"updated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                "clips": [{k: c.get(k) for k in QUEUE_FIELDS} for c in clips]},
+               ensure_ascii=False)
 
 
 def run(a):
@@ -383,7 +400,7 @@ def run(a):
                 done[c["key"]] = "failed"
                 result["failed"] += 1
                 result["error"] = f"{type(e).__name__}: {e}"[:300]
-            json.dump(done, open(done_path, "w"), indent=1)
+            write_json(done_path, done, indent=1)
     finally:
         if os.environ.get("CLIPS_STOP_STEAM", "1") == "1":
             render.stop_steam()
