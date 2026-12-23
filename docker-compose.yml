@@ -19,6 +19,8 @@ services:
       - ${CLIPS_SECRETS_DIR:-./clips_secrets}:/clips-secrets
       # /clips-run leaves a request here; the host job reports back in status.json.
       - ${CLIPS_CONTROL_HOST_DIR:-./clips_control}:/clips-control
+      # Reports that jobs on the host leave for the staff (cogs/staff_reports.py).
+      - ${STAFF_REPORTS_HOST_DIR:-./staff_reports}:/staff-reports
     logging:
       driver: json-file
       options:

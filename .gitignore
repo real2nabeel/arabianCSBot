@@ -12,3 +12,4 @@ venv/
 .idea/
 .vscode/
 /ddls.sql
+staff_reports/
