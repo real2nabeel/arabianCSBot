@@ -19,25 +19,25 @@ WEAPON_WORDS = {"ak47": "AK-47", "m4a1": "M4A1", "awp": "AWP", "deagle": "Deagle
                 "p228": "P228", "tmp": "TMP", "mac10": "MAC-10", "ump45": "UMP45", "m249": "M249"}
 
 HOOKS = {
-    "clutch": ["CS 1.6 – 1v{n} clutch with {k} kills", "1v{n} clutch on Dust2 – CS 1.6",
-               "Last one alive in a 1v{n} – CS 1.6 clutch"],
-    "knife": ["{k} knife kills in {s} seconds", "{k} knife kills, {s} seconds – CS 1.6",
-              "Knife only: {k} kills in {s} seconds – CS 1.6"],
-    "headshots": ["{k} headshots in {s} seconds – CS 1.6", "{N}, all headshots – CS 1.6 Dust2",
-                  "{k} kills, {k} headshots – CS 1.6"],
-    "headshots_weapon": ["{k} {W} headshots in {s} seconds – CS 1.6", "{W} {N}, all headshots – CS 1.6",
-                         "{k} {W} headshots in a row – CS 1.6"],
-    "weapon": ["{k} {W} kills in {s} seconds – CS 1.6", "{W} {N} in {s} seconds – CS 1.6 Dust2",
-               "{N} with the {W} – CS 1.6"],
-    "multikill": ["{N}: {k} kills in {s} seconds – CS 1.6", "{k} kills in {s} seconds on Dust2 – CS 1.6",
-                  "{N} on Dust2 – CS 1.6"],
-    "untimed": ["{k} kills – CS 1.6 Dust2", "{k}K on Dust2 – CS 1.6"],
-    "round": ["{k} kills in one round – CS 1.6", "One round, {k} kills – CS 1.6 Dust2",
-              "{k} kills in a single round on Dust2 – CS 1.6"],
-    "noscope": ["No-scope {W} kill – CS 1.6", "No scope, no problem – CS 1.6 {W}"],
-    "double": ["One shot, two kills – CS 1.6 {W}", "Two kills, one bullet – CS 1.6"],
-    "air": ["Mid-air kill – CS 1.6", "Killed while flying – CS 1.6"],
-    "single": ["{W} kill – CS 1.6 Dust2"],
+    "clutch": ["CS 1.6 | 1v{n} clutch with {k} kills", "1v{n} clutch on Dust2 | CS 1.6",
+               "Last one alive in a 1v{n} | CS 1.6 clutch"],
+    "knife": ["{k} knife kills in {s} seconds", "{k} knife kills, {s} seconds | CS 1.6",
+              "Knife only: {k} kills in {s} seconds | CS 1.6"],
+    "headshots": ["{k} headshots in {s} seconds | CS 1.6", "{N}, all headshots | CS 1.6 Dust2",
+                  "{k} kills, {k} headshots | CS 1.6"],
+    "headshots_weapon": ["{k} {W} headshots in {s} seconds | CS 1.6", "{W} {N}, all headshots | CS 1.6",
+                         "{k} {W} headshots in a row | CS 1.6"],
+    "weapon": ["{k} {W} kills in {s} seconds | CS 1.6", "{W} {N} in {s} seconds | CS 1.6 Dust2",
+               "{N} with the {W} | CS 1.6"],
+    "multikill": ["{N}: {k} kills in {s} seconds | CS 1.6", "{k} kills in {s} seconds on Dust2 | CS 1.6",
+                  "{N} on Dust2 | CS 1.6"],
+    "untimed": ["{k} kills | CS 1.6 Dust2", "{k}K on Dust2 | CS 1.6"],
+    "round": ["{k} kills in one round | CS 1.6", "One round, {k} kills | CS 1.6 Dust2",
+              "{k} kills in a single round on Dust2 | CS 1.6"],
+    "noscope": ["No-scope {W} kill | CS 1.6", "No scope, no problem | CS 1.6 {W}"],
+    "double": ["One shot, two kills | CS 1.6 {W}", "Two kills, one bullet | CS 1.6"],
+    "air": ["Mid-air kill | CS 1.6", "Killed while flying | CS 1.6"],
+    "single": ["{W} kill | CS 1.6 Dust2"],
 }
 QUESTIONS = {
     "clutch": ["Could you clutch this?", "Would you have won this 1v{n}?", "What would you have done here?"],
@@ -62,10 +62,10 @@ def _seconds(span):
 
 
 def moment_text(meta):
-    """(hook, question, hashtag) for a clip, from its best moment. Falls back to the old "player – summary"."""
+    """(hook, question, hashtag) for a clip, from its best moment. Falls back to the old "player: summary"."""
     m = _main_moment(meta)
     if not m:
-        return f"{meta.get('player', '')} – {meta.get('summary', '')}", "", ""
+        return f"{meta.get('player', '')}: {meta.get('summary', '')}", "", ""
     kind = m.get("type")
     k = int(m.get("kills") or 0)
     n = int(m.get("enemies") or 0)
@@ -118,7 +118,7 @@ def caption(meta, template, server, hashtags):
 
 
 def title(meta, limit=100):
-    """Short title (YouTube): the caption's first line ("1v4 clutch on Dust2 – CS 1.6"), at most ``limit``
+    """Short title (YouTube): the caption's first line ("1v4 clutch on Dust2 | CS 1.6"), at most ``limit``
     characters. YouTube shows it in the feed and searches it, so the keywords come first."""
     return moment_text(meta)[0][:limit].rstrip()
 
@@ -126,7 +126,7 @@ def title(meta, limit=100):
 def tiktok_draft_dm(meta, caption):
     """The two DMs sent after a clip lands in TikTok's drafts (which have no caption): what's waiting, and the
     caption alone, so a long press copies just the caption."""
-    what = f"{meta.get('player', '')} – {meta.get('summary', '')}".strip(" –")
+    what = f"{meta.get('player', '')}: {meta.get('summary', '')}".strip(" :")
     note = (f"📥 New TikTok draft: **{what}**\n"
             "Open TikTok (the \"content is ready\" notification or your inbox), paste the caption below and post it.")
     return note, caption.strip()[:2000]

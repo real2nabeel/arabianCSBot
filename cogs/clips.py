@@ -120,7 +120,7 @@ class Clips(commands.Cog):
         return out
 
     def _embed(self, meta, status, posts=()):
-        embed = discord.Embed(title=f"🎬 {meta.get('player', '?')} – {meta.get('summary', '')}",
+        embed = discord.Embed(title=f"🎬 {meta.get('player', '?')}: {meta.get('summary', '')}",
                               color=COLORS.get(status, COLORS["pending"]))
         when = meta.get("date", "")[:16]
         embed.description = (f"**{meta.get('map', '')}** · round {meta.get('round', '?')} · {when}\n"
