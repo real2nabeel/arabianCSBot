@@ -416,6 +416,11 @@ def waiting_limit(free, frame_size):
 
 
 def clear_scratch():
+    """Remove SCRATCH and CS's links into it."""
+    for name in (DEMO_NAME + ".dem", FRAMES_LINK):
+        link = os.path.join(HL, "cstrike", name)
+        if os.path.islink(link):
+            os.remove(link)
     shutil.rmtree(SCRATCH, ignore_errors=True)
 
 

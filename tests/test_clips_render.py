@@ -121,6 +121,7 @@ class TestScratch(unittest.TestCase):
                 self.assertEqual(os.path.dirname(demo_path), scratch)
                 render.clear_scratch()
                 self.assertFalse(os.path.exists(scratch))
+                self.assertEqual(os.listdir(os.path.join(hl, "cstrike")), [])
 
 
 class TestMissingFile(unittest.TestCase):
