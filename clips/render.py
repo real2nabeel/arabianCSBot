@@ -62,7 +62,7 @@ PICTURE_COMMANDS = f"host_framerate {1 / FPS:.7f};stopsound;hud_deathnotice_time
 SOUND_LEAD = 5.0       # start recording the sound this long before the moment (MAX_LATE and the first clap fit in it)
 CLAPS = (-1.0, 0.5)    # the claps: this long after the moment's start, and after its end (both are cut off)
 CLAP_SOUND = "clips_clap.wav"
-CLAP_SECONDS, CLAP_HZ, CLAP_RATE = 0.15, (600, 3000), 8000   # a rising chirp; searched for at CLAP_RATE samples/s
+CLAP_SECONDS, CLAP_HZ, CLAP_RATE = 0.25, (600, 3000), 8000   # a rising chirp; searched for at CLAP_RATE samples/s
 CLAP_SEARCH = 0.8      # seconds around the place the markers give
 CLAP_MATCH = 0.25      # how alike the sound must be (1 = the chirp and nothing else)
 MOVIE_TAIL = 0.2       # film this much past the end, so the last frame is never missing
@@ -389,12 +389,13 @@ def find_clap(path, around):
 
 def sound_offset(path, sync, claps):
     """(offset, drift) of the sound recording ``path``: recording time minus demo time, and how much that changed from
-    the first clap to the last. ``claps``: their demo times; ``sync``: sync_points' markers."""
+    the first clap to the last (None if no clap was found: then the offset is the markers', up to 0.1 s off).
+    ``claps``: their demo times; ``sync``: sync_points' markers."""
     rough = statistics.median(v - d for v, d in compose.steady(sync))
     found = [(at - t, match) for t in claps for at, match in [find_clap(path, t + rough)]]
     offsets = [offset for offset, match in found if match >= CLAP_MATCH]
     if not offsets:
-        raise RenderError("the sound can't be lined up with the picture (no clap found)")
+        return rough, None
     return sum(offsets) / len(offsets), offsets[-1] - offsets[0]
 
 
@@ -606,7 +607,7 @@ def _record_picture(start, length, frames, out, timeout):
 def record(make_demo, start, length, out_mkv, start_timeout=400):
     """Record ``length`` seconds from demo time ``start`` into ``out_mkv`` (1080p60 + sound).
     ``make_demo(path, commands, sync_until, sync_end)`` writes the demo copy to play (demo.follow).
-    Returns (seconds taken, the sound's drift in seconds: see sound_offset)."""
+    Returns (seconds taken, the sound's drift in seconds or None: see sound_offset)."""
     began = time.time()
     demo_path, frames = _prepare_scratch()
     sound, picture = os.path.join(SCRATCH, "sound.wav"), os.path.join(SCRATCH, "picture.mkv")

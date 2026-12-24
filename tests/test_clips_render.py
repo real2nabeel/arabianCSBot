@@ -65,10 +65,11 @@ class TestSoundOffset(unittest.TestCase):
     def test_drift(self):
         self.assertAlmostEqual(self.offset([1.5, 4.7])[1], 0.2, delta=0.002)
 
-    def test_one_clap_is_enough_none_is_an_error(self):
+    def test_one_clap_is_enough_none_leaves_the_markers(self):
         self.assertAlmostEqual(self.offset([4.5])[0], -98.5, delta=0.002)
-        with self.assertRaises(render.RenderError):
-            self.offset([])
+        offset, drift = self.offset([])
+        self.assertAlmostEqual(offset, -98.6, delta=0.01)
+        self.assertIsNone(drift)
 
 
 class TestWaitingLimit(unittest.TestCase):

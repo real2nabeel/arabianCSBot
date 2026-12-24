@@ -240,7 +240,9 @@ def make_clip(clip, info, done):
         say(f"  {key}: couldn't hide the spectator bar; using the cropped framing")
     raw = os.path.join(render.SCRATCH, "raw.mkv")
     took, drift = render.record(make_demo, clip["start"], length, raw)
-    if abs(drift) > 0.1:
+    if drift is None:
+        say(f"  {key}: no clap found in the sound; it may be up to 0.1 s off")
+    elif abs(drift) > 0.1:
         say(f"  {key}: the sound drifts {drift:+.2f} s against the picture")
     sync = [(0.0, clip["start"]), (length, clip["end"])]   # every frame is exactly 1/60 s of the demo
     first = clip["moments"][0]
