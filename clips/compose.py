@@ -401,7 +401,7 @@ def discord_copy(hq, dc, length, log):
 def compose(raw, kills, start, out_dir, featured=0, offset=KILL_FEED_DELAY, sync=None, bar_hidden=True,
             zooms=(), bars=(), band=None):
     """Make out_dir/hq.mp4 and out_dir/discord.mp4 from ``raw``, recorded from demo time ``start``.
-    ``kills``: the demo's kill lines (clips.demo.scan); ``sync``: render.record's markers, for the kill feed's timing;
+    ``kills``: the demo's kill lines (clips.demo.scan); ``sync``: (video time, demo time) pairs, for the kill feed's timing;
     ``bar_hidden``: whether the spectator top bar was hidden while recording (picks the framing); ``zooms``: the
     player's (demo time, fov) zoom changes (clips.demo.overlays), for the sniper scope's crosshair; ``bars``: the
     player's plant/defuse progress bars (clips.demo.overlays); ``band``: {"moments", "player", "map"} for the
