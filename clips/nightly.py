@@ -226,23 +226,25 @@ def cleanup(demos_dir):
 def make_clip(clip, info, done):
     key = clip["key"]
     out_dir = os.path.join(OUT, key)
-    tmp_dir = os.path.join(WORK, "tmp")
-    os.makedirs(tmp_dir, exist_ok=True)
-    followed = os.path.join(tmp_dir, "follow.dem")
-    raw = os.path.join(tmp_dir, "raw.mkv")
     drawn = demo.overlays(clip["demo"], clip["entity"], clip["start"] - 12, clip["end"] + 2)
     spans = render.sniper_spans(drawn["weapons"], drawn["zooms"], info["kills"], clip["entity"],
                                 clip["start"] - 12, clip["end"] + 2, drawn["anims"])
-    demo.follow(clip["demo"], followed, clip["entity"], clip["start"] - 10, clip["end"] + 2, sync_until=clip["start"],
-                commands=[(clip["start"] - render.SLOW_LEAD, render.SLOW_COMMANDS)] + render.crosshair_commands(spans),
-                sync_end=clip["end"] + 1)
+
+    def make_demo(path, commands, sync_until, sync_end):
+        demo.follow(clip["demo"], path, clip["entity"], clip["start"] - 10, clip["end"] + 2, sync_until=sync_until,
+                    commands=commands + render.crosshair_commands(spans), sync_end=sync_end)
+
     length = clip["end"] - clip["start"]
     bar_hidden = render.hide_spectator_bar()
     if not bar_hidden:
         say(f"  {key}: couldn't hide the spectator bar; using the cropped framing")
-    took, sync = render.record(followed, clip["start"], length, raw)
-    if not sync:
-        say(f"  {key}: no time markers seen while recording; the kill feed uses the fixed offset")
+    raw = os.path.join(render.SCRATCH, "raw.mkv")
+    took, drift = render.record(make_demo, clip["start"], length, raw)
+    if drift is None:
+        say(f"  {key}: no clap found in the sound; it may be up to 0.1 s off")
+    elif abs(drift) > 0.1:
+        say(f"  {key}: the sound drifts {drift:+.2f} s against the picture")
+    sync = [(0.0, clip["start"]), (length, clip["end"])]   # every frame is exactly 1/60 s of the demo
     first = clip["moments"][0]
     compose.compose(raw, info["kills"], clip["start"], out_dir + ".part", featured=clip["entity"], sync=sync,
                     bar_hidden=bar_hidden, zooms=drawn["zooms"], bars=drawn["bars"],
@@ -404,6 +406,7 @@ def run(a):
     finally:
         if os.environ.get("CLIPS_STOP_STEAM", "1") == "1":
             render.stop_steam()
+        render.clear_scratch()
         cleanup(demos_dir)
         try:
             write_queue(demos)

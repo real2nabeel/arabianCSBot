@@ -1,18 +1,28 @@
+import array
+import os
+import random
+import shutil
+import subprocess
+import tempfile
+import time
 import unittest
+import wave
+from unittest import mock
+
+from PIL import Image
 
 from clips import render
 
 
-class TestFirstFrameClock(unittest.TestCase):
-    LOG = ("Input #0, x11grab, from ':98':\n  Duration: N/A, start: 1763485123.456789, bitrate: N/A\n"
-           "  Stream #0:0: Video: rawvideo (BGR[0] / 0x30524742), bgr0, 1920x1080, 60 fps\n"
-           "Input #1, pulse, from 'clips.monitor':\n  Duration: N/A, start: 1763485123.500000, bitrate: 1536 kb/s\n")
+class TestFirstSampleClock(unittest.TestCase):
+    LOG = ("Input #0, pulse, from 'clips.monitor':\n  Duration: N/A, start: 1763485123.456789, bitrate: 1536 kb/s\n"
+           "  Stream #0:0: Audio: pcm_s16le, 48000 Hz, stereo, s16, 1536 kb/s\n")
 
-    def test_reads_the_screen_input(self):
-        self.assertEqual(render.first_frame_clock(self.LOG), 1763485123.456789)
+    def test_reads_the_sound_input(self):
+        self.assertEqual(render.first_sample_clock(self.LOG), 1763485123.456789)
 
     def test_none_without_it(self):
-        self.assertIsNone(render.first_frame_clock("Output #0, matroska, to 'raw.mkv':"))
+        self.assertIsNone(render.first_sample_clock("Output #0, wav, to 'sound.wav':"))
 
 
 class TestSyncPoints(unittest.TestCase):
@@ -23,6 +33,95 @@ class TestSyncPoints(unittest.TestCase):
 
     def test_monotonic_start(self):
         self.assertEqual(render.sync_points(self.SEEN, 4999.75), [(0.25, 2922.6), (1.25, 2923.1)])
+
+
+class TestSoundOffset(unittest.TestCase):
+    """Claps at demo times 100 and 103, in a noisy stereo recording that started at demo time 98.5."""
+
+    def record(self, path, claps):
+        noise, rate = random.Random(1), 48000
+        sound = [noise.gauss(0, 3000) for _ in range(6 * rate)]
+        for at in claps:
+            for i, x in enumerate(render.clap_samples(rate)):
+                sound[int(at * rate) + i] += 9000 * x
+        with wave.open(path, "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(array.array("h", (max(-32768, min(32767, int(x))) for x in sound for _ in "lr")).tobytes())
+
+    def offset(self, claps):
+        sync = [(i / 10 + 0.25 * (i % 3), 98.6 + i / 10) for i in range(50)]   # markers: roughly right, some late
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sound.wav")
+            self.record(path, claps)
+            return render.sound_offset(path, sync, (100.0, 103.0))
+
+    def test_lines_up_on_the_claps(self):
+        offset, drift = self.offset([1.5, 4.5])
+        self.assertAlmostEqual(offset, -98.5, delta=0.002)
+        self.assertAlmostEqual(drift, 0.0, delta=0.002)
+
+    def test_drift(self):
+        self.assertAlmostEqual(self.offset([1.5, 4.7])[1], 0.2, delta=0.002)
+
+    def test_one_clap_is_enough_none_leaves_the_markers(self):
+        self.assertAlmostEqual(self.offset([4.5])[0], -98.5, delta=0.002)
+        offset, drift = self.offset([])
+        self.assertAlmostEqual(offset, -98.6, delta=0.01)
+        self.assertIsNone(drift)
+
+
+class TestWaitingLimit(unittest.TestCase):
+    def test_follows_the_free_memory(self):
+        self.assertEqual(render.waiting_limit(12e9, 6.2e6), render.MAX_WAITING)
+        self.assertEqual(render.waiting_limit(3.1e9, 6.2e6), 200)
+        self.assertEqual(render.waiting_limit(0, 6.2e6), 10)
+
+
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+class TestFrameEncoder(unittest.TestCase):
+    def test_encodes_every_frame_and_deletes_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            frames, out = os.path.join(tmp, "frames"), os.path.join(tmp, "out.mkv")
+            os.makedirs(frames)
+            encoder = render._FrameEncoder(frames, out)
+            encoder.start()
+            for i in range(1, 31):
+                Image.new("RGB", (64, 48), (i * 8, 0, 0)).save(os.path.join(frames, f"f{i:05d}.bmp"))
+            deadline = time.time() + 20
+            while encoder.count < 29 and time.time() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(os.listdir(frames), ["f00030.bmp"])   # may still be being written
+            encoder.ended.set()
+            encoder.join(20)
+            self.assertIsNone(encoder.error)
+            self.assertEqual((encoder.count, os.listdir(frames)), (30, []))
+            n = subprocess.check_output(["ffprobe", "-v", "error", "-count_frames", "-show_entries",
+                                         "stream=nb_read_frames,r_frame_rate", "-of", "csv=p=0", out], text=True)
+            self.assertEqual(n.strip(), "60/1,30")
+
+
+class TestScratch(unittest.TestCase):
+    def test_links_replace_the_old_demo_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hl, scratch = os.path.join(tmp, "hl"), os.path.join(tmp, "scratch")
+            os.makedirs(os.path.join(hl, "cstrike"))
+            old = os.path.join(hl, "cstrike", render.DEMO_NAME + ".dem")
+            open(old, "w").close()
+            with mock.patch.object(render, "HL", hl), mock.patch.object(render, "SCRATCH", scratch):
+                try:
+                    render._prepare_scratch()
+                except OSError as e:
+                    self.skipTest(f"no links here: {e}")
+                demo_path, frames = render._prepare_scratch()   # again, over its own links
+                self.assertTrue(os.path.islink(old))
+                open(os.path.join(hl, "cstrike", render.FRAMES_LINK, "f00001.bmp"), "w").close()
+                self.assertEqual(os.listdir(frames), ["f00001.bmp"])
+                self.assertEqual(os.path.dirname(demo_path), scratch)
+                render.clear_scratch()
+                self.assertFalse(os.path.exists(scratch))
+                self.assertEqual(os.listdir(os.path.join(hl, "cstrike")), [])
 
 
 class TestMissingFile(unittest.TestCase):
@@ -49,9 +148,6 @@ class TestHideSpectatorBar(unittest.TestCase):
         self.assertTrue(out.rstrip().endswith(render.HIDDEN_MARK))
 
     def test_patches_once_and_keeps_the_original(self):
-        import os
-        import tempfile
-        from unittest import mock
         with tempfile.TemporaryDirectory() as hl:
             ui = os.path.join(hl, "cstrike", "resource", "UI")
             os.makedirs(ui)
@@ -83,9 +179,6 @@ class TestStartWait(unittest.TestCase):
 
 class TestWriteConfig(unittest.TestCase):
     def test_brightness_is_set_before_the_demo_loads(self):
-        import os
-        import tempfile
-        from unittest import mock
         with tempfile.TemporaryDirectory() as hl:
             os.makedirs(os.path.join(hl, "cstrike"))
             with mock.patch.object(render, "HL", hl), mock.patch.object(render, "BRIGHTNESS", "1.5"), \
@@ -96,6 +189,7 @@ class TestWriteConfig(unittest.TestCase):
         self.assertIn("brightness 1.5", lines)
         self.assertIn("gamma 2.6", lines)
         self.assertLess(lines.index("gamma 2.6"), lines.index("playdemo " + render.DEMO_NAME))
+        self.assertTrue(lines[0].startswith("alias clipmovie "))   # the demo runs it
         self.assertIn(render.CROSSHAIR_ON, lines)   # a render never starts with the last one's crosshair hidden
         self.assertIn("cl_crosshair_translucent 1", lines)
 
