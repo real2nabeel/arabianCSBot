@@ -1,30 +1,26 @@
 """Recording one moment of a demo, with sound, using Steam's CS 1.6 on the GPU X server.
 
-CS's own `startmovie` writes frames without sound, so the moment is played at normal speed and ffmpeg records the
-screen (x11grab) and a PulseAudio null sink together. Before that, the demo is fast-forwarded with a large
-host_framerate step.
+The moment is played twice (record):
+  1. Sound: at normal speed in a small window (so drawing never slows the game down), ffmpeg records a PulseAudio
+     null sink.
+  2. Picture: CS's own `startmovie` with host_framerate 1/60 writes every frame to a file, however long each takes to
+     draw. Recording the screen instead lost more than half of the frames in thick smoke: the UHD 630 can't draw it at
+     60 frames a second.
+`startmovie` writes bare BMPs, 6.2 MB each (370 MB for a second of clip). They go to SCRATCH, which is in memory, and
+are compressed and deleted while CS writes them (_FrameEncoder), so they never wear the SSD. When they come faster than
+they are compressed, the game is paused (SIGSTOP) until the encoder has caught up.
 
-How far a fast-forward frame gets depends on the demo (a frame of an update-rate-100 demo covered about a quarter
-of the 0.25 s asked for), so the frames aren't counted, and the game can't be steered while it plays (it doesn't
-re-read a config it has already run). Instead the demo copy (demo.follow) carries:
-  - SLOW_COMMANDS at SLOW_LEAD seconds before the moment: normal speed, and the settings `playdemo` resets (volume,
-    the kill feed time), ending with "echo ==SLOW==";
-  - a console-only time marker every half second up to the moment.
-CS prints both to qconsole.log. The renderer checks that ==SLOW== came, then starts recording when a marker says the
-moment is due (at normal speed a demo second is a real second).
-
-Playback doesn't keep exact time, though: ffmpeg starts a fraction of a second after it is asked to, and in thick smoke
-the game falls behind and then catches up (measured: up to 3 s behind). So the markers go on through the moment,
-every demo.SYNC_FINE seconds, and record() notes when each one shows while ffmpeg runs. With the clock time of
-ffmpeg's first frame (from its own log), that gives (video time, demo time) pairs: compose places each kill of the
-kill feed on the frame where it happens.
-
-Keeping the first seconds smooth: the UHD 630 draws CS and ffmpeg compresses on the same 4-core machine, and a thick
-smoke used to drop the recording to about 13 distinct frames a second. Two settings help (measured on a 1v5 clutch in
-smoke, first 7 s: 201 distinct frames before, 266 with both):
-  - fastsprites 1 draws smoke sprites more cheaply; they look the same in the clips;
-  - the screen is recorded in its own RGB format (libx264rgb), so ffmpeg skips the colour conversion while recording,
-    which halved its processor use; compose converts afterwards, where speed doesn't matter.
+Before the moment, the demo is fast-forwarded with a large host_framerate step. How far a fast-forward frame gets
+depends on the demo (a frame of an update-rate-100 demo covered about a quarter of the 0.25 s asked for), so the frames
+aren't counted, and the game can't be steered while it plays (it doesn't re-read a config it has already run). Instead
+the demo copy (demo.follow) carries:
+  - commands at SLOW_LEAD seconds before the moment: normal speed (or 1/60 s a frame), and the settings `playdemo`
+    resets (volume, the kill feed time), ending with "echo ==SLOW==";
+  - for the picture, commands that start and stop the movie at the moment's first and last demo second;
+  - console-only time markers.
+CS prints them to qconsole.log. In the picture every frame is exactly 1/60 s of the demo. The sound is lined up with it
+by the markers seen while recording it: their clock time against that of ffmpeg's first sample gives the place of the
+moment's start in the sound (sound_offset).
 
 Steam lets one account run one game at a time: if the owner is playing elsewhere, Steam asks (inside its main
 window) whether to disconnect that session, and logs "KickingOtherSession". The dialog is never answered: Steam is
@@ -33,11 +29,13 @@ shut down, which cancels the launch, and SteamBusy is raised so the nightly job 
 import os
 import re
 import shutil
+import statistics
 import subprocess
+import tempfile
 import threading
 import time
 
-from clips import demo
+from clips import compose, demo
 
 HL = os.path.expanduser(os.environ.get("CLIPS_HL_DIR", "~/.steam/debian-installation/steamapps/common/Half-Life"))
 DISPLAY = os.environ.get("CLIPS_DISPLAY", ":98")
@@ -53,8 +51,18 @@ SLOW_LEAD = 15.0       # switch to normal speed this many demo seconds before th
 # CS writes its console to disk in bursts, so the first marker seen near the moment can already be a little past
 # it. Up to this many seconds late, recording starts at once (the clip loses that much of its lead-in).
 MAX_LATE = 3.0
-SLOW_COMMANDS = f"host_framerate 0;stopsound;volume {VOLUME};hud_deathnotice_time 0;cl_showfps 0;echo ==SLOW=="
+FPS = 60
+SOUND_COMMANDS = f"host_framerate 0;stopsound;volume {VOLUME};hud_deathnotice_time 0;cl_showfps 0;echo ==SLOW=="
+PICTURE_COMMANDS = f"host_framerate {1 / FPS:.7f};stopsound;hud_deathnotice_time 0;cl_showfps 0;echo ==SLOW=="
+SOUND_LEAD = 4.0       # start recording the sound this long before the moment (more than MAX_LATE)
+MOVIE_TAIL = 0.2       # film this much past the end, so the last frame is never missing
 DEMO_NAME = "clipsrender"
+# Working files (the demo copy, frames, the recording) go in memory. CS finds them through links in its own folder.
+SCRATCH = os.environ.get("CLIPS_SCRATCH_DIR", "/dev/shm/clips")
+FRAMES_LINK = "clipframes"
+MAX_WAITING = 300      # frames waiting to be compressed (1.9 GB) before the game is paused; fewer if memory is short
+FRAME_SIZE = 1920 * 1080 * 3
+MOVIE_STALL = 15.0     # seconds without a new frame: the movie has ended (or CS has)
 # The game draws no crosshair while a sniper rifle is out (zoomed or not), but in demo playback it doesn't know what
 # the followed player holds, so it always drew one and no-scopes looked easy. The demo copy switches it off and on.
 # `crosshair 0` doesn't reach the crosshair drawn while spectating (tested), but it is drawn additively
@@ -213,8 +221,11 @@ def _write(name, lines):
 
 
 def write_config():
-    """clipfind.cfg: play DEMO_NAME fast-forwarding; the demo itself switches to normal speed (SLOW_COMMANDS)."""
-    _write("clipfind.cfg", [f"volume {VOLUME}", "cl_showfps 0", "fps_max 100", "fastsprites 1",
+    """clipfind.cfg: play DEMO_NAME fast-forwarding; the demo itself switches speed and films
+    (see record), through the movie aliases."""
+    _write("clipfind.cfg", [f'alias clipmovie "startmovie {FRAMES_LINK}/f {FPS};echo ==MOVIE=="',
+                            'alias clipmovieend "endmovie;echo ==MOVIEEND=="',
+                            f"volume {VOLUME}", "cl_showfps 0", "fps_max 100", "fastsprites 1",
                             "cl_crosshair_translucent 1", CROSSHAIR_ON,
                             f"brightness {BRIGHTNESS}", f"gamma {GAMMA}",
                             f"host_framerate {STEP}", f"playdemo {DEMO_NAME}"])
@@ -315,93 +326,254 @@ def hide_spectator_bar():
     return ok
 
 
-def first_frame_clock(ffmpeg_log):
-    """The clock time of the screen recording's first frame, from ffmpeg's "Input #0, x11grab ... start: <s>" line
+def first_sample_clock(ffmpeg_log):
+    """The clock time of the sound recording's first sample, from ffmpeg's "Input #0, pulse ... start: <s>" line
     (wall-clock or monotonic seconds, depending on the ffmpeg version), or None."""
-    m = re.search(r"Input #0, x11grab.*?start: ([0-9.]+)", ffmpeg_log, re.S)
+    m = re.search(r"Input #0, pulse.*?start: ([0-9.]+)", ffmpeg_log, re.S)
     return float(m.group(1)) if m else None
 
 
 def sync_points(seen, first):
-    """(video time, demo time) for each marker in ``seen`` = [(wall clock, monotonic clock, demo time)], measured from
-    the first frame's clock ``first``: wall-clock if it looks like a date, monotonic otherwise."""
+    """(recording time, demo time) for each marker in ``seen`` = [(wall clock, monotonic clock, demo time)], measured
+    from the first sample's clock ``first``: wall-clock if it looks like a date, monotonic otherwise."""
     use = 0 if first > 1e9 else 1
     return [(round(m[use] - first, 3), m[2]) for m in seen]
 
 
-def record(demo_path, start, length, out_mkv, start_timeout=400):
-    """Record ``length`` seconds of ``demo_path`` from demo time ``start`` into ``out_mkv`` (1080p60 + sound).
-    The demo must come from demo.follow with sync_until=start and commands=(start - SLOW_LEAD, SLOW_COMMANDS), and
-    sync_end at the end of the moment for the kill feed's timing.
-    Returns (seconds taken, [(video time, demo time)] from the markers seen while recording; may be empty)."""
-    shutil.copyfile(demo_path, os.path.join(HL, "cstrike", DEMO_NAME + ".dem"))
-    write_config()
-    console = os.path.join(HL, "qconsole.log")
-    if os.path.exists(console):
-        os.remove(console)
-    _run("pkill", "-x", "hl_linux")
-    log_offset = _log_size()
-    subprocess.Popen([STEAM, "-applaunch", "10", "-windowed", "-noborder", "-w", "1920", "-h", "1080", "-novid",
-                      "-nojoy", "-condebug", "+exec", "clipfind.cfg"],
-                     env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    began = time.time()
-    log, slow, tail = _Console(console), False, ""
-    while True:
-        text = log.new_text()
-        lines = (tail + text).split("\n")
-        tail = lines.pop()   # an unfinished last line is read again next time
+def sound_offset(sync):
+    """(offset, drift): recording time minus demo time, and how much that changed during the recording (0 when the
+    game kept up). Markers reach the console late, never early, which compose.steady takes out."""
+    offsets = [v - d for v, d in compose.steady(sync)]
+    return statistics.median(offsets), max(offsets) - min(offsets)
+
+
+def _memory_free():
+    """Bytes that can still go into SCRATCH without filling it or the machine's memory."""
+    free = shutil.disk_usage(SCRATCH).free
+    try:
+        with open("/proc/meminfo") as fh:
+            free = min(free, next(int(line.split()[1]) * 1024 for line in fh if line.startswith("MemAvailable")))
+    except (OSError, StopIteration):
+        pass
+    return free
+
+
+def waiting_limit(free, frame_size):
+    """How many frames may wait for the encoder: at most MAX_WAITING, and at most 40% of the ``free`` bytes."""
+    return max(10, min(MAX_WAITING, int(free * 0.4 / frame_size)))
+
+
+def clear_scratch():
+    shutil.rmtree(SCRATCH, ignore_errors=True)
+
+
+def _prepare_scratch():
+    """An empty SCRATCH, with CS's demo and frame folder linked to it."""
+    clear_scratch()
+    frames = os.path.join(SCRATCH, "frames")
+    os.makedirs(frames)
+    demo_path = os.path.join(SCRATCH, DEMO_NAME + ".dem")
+    for name, target in ((DEMO_NAME + ".dem", demo_path), (FRAMES_LINK, frames)):
+        link = os.path.join(HL, "cstrike", name)
+        if os.path.lexists(link):
+            os.remove(link)   # a link, or the demo copy older versions left here
+        os.symlink(target, link)
+    return demo_path, frames
+
+
+class _Playback:
+    """CS playing the demo copy: started, watched through its console, stopped."""
+
+    def __init__(self, width, height, start, timeout):
+        self.start, self.timeout = start, timeout
+        write_config()
+        path = os.path.join(HL, "qconsole.log")
+        if os.path.exists(path):
+            os.remove(path)
+        self.stop()
+        self.steam_log = _log_size()
+        self.began = time.time()
+        subprocess.Popen([STEAM, "-applaunch", "10", "-windowed", "-noborder", "-w", str(width), "-h", str(height),
+                          "-novid", "-nojoy", "-condebug", "+exec", "clipfind.cfg"],
+                         env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.console, self.tail, self.slow = _Console(path), "", False
+
+    def stop(self):
+        _run("pkill", "-x", "hl_linux")
+        self.pause(False)   # a paused game only ends once it runs again
+
+    def pause(self, on):
+        _run("pkill", "-STOP" if on else "-CONT", "-x", "hl_linux")
+
+    def lines(self):
+        """The console's new complete lines."""
+        lines = (self.tail + self.console.new_text()).split("\n")
+        self.tail = lines.pop()   # an unfinished last line is read again next time
+        return lines
+
+    def approach(self):
+        """New console lines on the way to the moment. Raises when it can't be reached."""
+        lines = self.lines()
         failed = next((line.strip() for line in lines if any(m in line.lower() for m in FAILURE_MARKS)
                        and not any(h in line.lower() for h in HARMLESS_MARKS)), None)
         if failed:
             # The config keeps running after playdemo fails, so without this the error screen gets recorded.
-            _run("pkill", "-x", "hl_linux")
             raise RenderError(f"CS couldn't play the demo: {failed}")
-        if any("==SLOW==" in line for line in lines):
-            slow = True
-        marks = [m for line in lines for m in demo.SYNC_RE.findall(line)]
-        if marks:
-            at = float(marks[-1])
-            if not slow and at > start - SLOW_LEAD + 3:
-                _run("pkill", "-x", "hl_linux")
-                raise RenderError(f"the demo's switch to normal speed didn't run (playback at {at:.1f} s)")
-            if slow and at >= start - 2 * demo.SYNC_EVERY:
-                try:
-                    time.sleep(start_wait(at, start))   # normal speed now: demo seconds are real seconds
-                except RenderError:
-                    _run("pkill", "-x", "hl_linux")
-                    raise
-                break
-        waited = time.time() - began
-        if _steam_busy_since(log_offset):
+        self.slow = self.slow or any("==SLOW==" in line for line in lines)
+        marks = markers(lines)
+        if marks and not self.slow and marks[-1] > self.start - SLOW_LEAD + 3:
+            raise RenderError(f"the demo's switch to normal speed didn't run (playback at {marks[-1]:.1f} s)")
+        if _steam_busy_since(self.steam_log):
             # Steam is showing "already playing on another computer". Never answer it: shutting Steam down
             # cancels the launch and leaves the owner's game alone.
             stop_steam()
             raise SteamBusy("Steam says the account is in a game on another computer")
-        if waited > start_timeout:
-            _run("pkill", "-x", "hl_linux")
-            raise RenderError(f"CS did not reach the moment within {start_timeout} s")
-        time.sleep(0.05)
-    ff = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "info", "-hide_banner", "-nostats", "-y",
-                           "-thread_queue_size", "1024", "-video_size", "1920x1080", "-framerate", "60", "-f", "x11grab",
-                           "-i", DISPLAY, "-thread_queue_size", "1024", "-f", "pulse", "-i", f"{SINK}.monitor",
-                           "-t", f"{length:.2f}", "-c:v", "libx264rgb", "-preset", "ultrafast", "-crf", "14",
-                           "-c:a", "pcm_s16le", out_mkv],
-                          env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                          text=True, errors="replace")
-    errors, seen = [], []
-    reader = threading.Thread(target=lambda: errors.append(ff.stderr.read()), daemon=True)
-    reader.start()
-    while ff.poll() is None:
-        text = log.new_text()
-        wall, mono = time.time(), time.monotonic()
-        lines = (tail + text).split("\n")
-        tail = lines.pop()
-        seen += [(wall, mono, float(m)) for line in lines for m in demo.SYNC_RE.findall(line)]
-        time.sleep(0.02)
-    reader.join(5)
-    _run("pkill", "-x", "hl_linux")
-    ff_log = "".join(errors)
-    if ff.returncode != 0 or not os.path.exists(out_mkv):
-        raise RenderError(f"ffmpeg failed: {ff_log.strip()[-300:]}")
-    first = first_frame_clock(ff_log)
-    return time.time() - began, (sync_points(seen, first) if first is not None else [])
+        if time.time() - self.began > self.timeout:
+            raise RenderError(f"CS did not reach the moment within {self.timeout} s")
+        return lines
+
+
+def markers(lines):
+    """The demo times in the console's "[clipsync]" markers."""
+    return [float(m) for line in lines for m in demo.SYNC_RE.findall(line)]
+
+
+def _record_sound(start, length, out, timeout):
+    """Record the sound from about SOUND_LEAD seconds before ``start``. Returns sound_offset's (offset, drift)."""
+    game = _Playback(640, 480, start, timeout)
+    try:
+        begin = start - SOUND_LEAD
+        while True:
+            marks = markers(game.approach())
+            if game.slow and marks and marks[-1] >= begin - 2 * demo.SYNC_EVERY:
+                time.sleep(start_wait(marks[-1], begin))   # normal speed now: demo seconds are real seconds
+                break
+            time.sleep(0.05)
+        ff = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "info", "-hide_banner", "-nostats", "-y",
+                               "-thread_queue_size", "1024", "-f", "pulse", "-i", f"{SINK}.monitor",
+                               "-t", f"{SOUND_LEAD + length + 1:.2f}", "-c:a", "pcm_s16le", out],
+                              env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                              text=True, errors="replace")
+        errors, seen = [], []
+        reader = threading.Thread(target=lambda: errors.append(ff.stderr.read()), daemon=True)
+        reader.start()
+        while ff.poll() is None:
+            lines = game.lines()
+            wall, mono = time.time(), time.monotonic()
+            seen += [(wall, mono, at) for at in markers(lines)]
+            time.sleep(0.02)
+        reader.join(5)
+    finally:
+        game.stop()
+    log = "".join(errors)
+    if ff.returncode != 0 or not os.path.exists(out):
+        raise RenderError(f"ffmpeg failed: {log.strip()[-300:]}")
+    first = first_sample_clock(log)
+    if first is None or not seen:
+        raise RenderError("the sound can't be lined up with the picture (no time markers)")
+    return sound_offset(sync_points(seen, first))
+
+
+class _FrameEncoder(threading.Thread):
+    """Compresses f00001.bmp, f00002.bmp, ... from ``folder`` into ``out`` and deletes each one, while CS writes them.
+    A frame is complete once the next one exists, or once ``ended`` is set."""
+
+    def __init__(self, folder, out):
+        super().__init__(daemon=True)
+        self.folder, self.out, self.count, self.error, self.ended = folder, out, 0, None, threading.Event()
+
+    def _path(self, n):
+        return os.path.join(self.folder, f"f{n:05d}.bmp")
+
+    def run(self):
+        try:
+            with tempfile.TemporaryFile() as log:
+                ff = subprocess.Popen(["ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-f", "image2pipe",
+                                       "-c:v", "bmp", "-framerate", str(FPS), "-i", "-", "-c:v", "libx264rgb",
+                                       "-preset", "ultrafast", "-crf", "14", self.out],
+                                      stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+                try:
+                    self._feed(ff.stdin)
+                finally:
+                    try:
+                        ff.stdin.close()
+                    finally:
+                        code = ff.wait()
+                if code != 0:
+                    raise OSError(f"ffmpeg stopped with code {code}")
+        except Exception as e:
+            self.error = e
+
+    def _feed(self, pipe):
+        while True:
+            ended = self.ended.is_set()   # read before looking: every frame is on disk once it is set
+            path = self._path(self.count + 1)
+            if os.path.exists(self._path(self.count + 2)) or (ended and os.path.exists(path)):
+                with open(path, "rb") as fh:
+                    shutil.copyfileobj(fh, pipe, 1 << 20)
+                os.remove(path)
+                self.count += 1
+            elif ended:
+                return
+            else:
+                time.sleep(0.01)
+
+
+def _record_picture(start, length, frames, out, timeout):
+    """Film ``length`` seconds from demo time ``start`` into ``out``, FPS frames for each demo second."""
+    game = _Playback(1920, 1080, start, timeout)
+    encoder, paused = _FrameEncoder(frames, out), False
+    try:
+        while not os.listdir(frames):
+            game.approach()
+            time.sleep(0.05)
+        encoder.start()
+        made, changed = 0, time.time()
+        while encoder.is_alive():
+            waiting = len(os.listdir(frames))
+            if encoder.count + waiting != made or paused:
+                made, changed = encoder.count + waiting, time.time()
+            if any("==MOVIEEND==" in line for line in game.lines()) or time.time() - changed > MOVIE_STALL:
+                break
+            limit = waiting_limit(_memory_free(), FRAME_SIZE)
+            if waiting > limit and not paused or paused and waiting < limit / 2:
+                paused = not paused
+                game.pause(paused)
+            time.sleep(0.02)
+    finally:
+        game.stop()
+        time.sleep(1)   # the last frame's file is written
+        encoder.ended.set()
+        if encoder.ident:
+            encoder.join()
+    if encoder.error:
+        raise RenderError(f"couldn't compress the frames: {encoder.error}")
+    if encoder.count < round(length * FPS):
+        raise RenderError(f"CS filmed {encoder.count} of {round(length * FPS)} frames")
+
+
+def record(make_demo, start, length, out_mkv, start_timeout=400):
+    """Record ``length`` seconds from demo time ``start`` into ``out_mkv`` (1080p60 + sound).
+    ``make_demo(path, commands, sync_until, sync_end)`` writes the demo copy to play (demo.follow).
+    Returns (seconds taken, the sound's drift in seconds: see sound_offset)."""
+    began = time.time()
+    demo_path, frames = _prepare_scratch()
+    sound, picture = os.path.join(SCRATCH, "sound.wav"), os.path.join(SCRATCH, "picture.mkv")
+    end = start + length
+    make_demo(demo_path, [(start - SLOW_LEAD, SOUND_COMMANDS)], start - SOUND_LEAD, end + 1)
+    offset, drift = _record_sound(start, length, sound, start_timeout)
+    make_demo(demo_path, [(start - SLOW_LEAD, PICTURE_COMMANDS), (start, "clipmovie"),
+                          (end + MOVIE_TAIL, "clipmovieend")], start, None)
+    _record_picture(start, length, frames, picture, start_timeout)
+    os.remove(demo_path)
+    at = start + offset
+    if at < 0:
+        raise RenderError(f"the sound recording started {-at:.1f} s late")
+    done = _run("ffmpeg", "-nostdin", "-loglevel", "error", "-y", "-i", picture, "-i", sound, "-map", "0:v",
+                "-map", "1:a", "-c:v", "copy", "-af", f"atrim=start={at:.3f},asetpts=PTS-STARTPTS",
+                "-c:a", "pcm_s16le", "-t", f"{length:.3f}", out_mkv)
+    if done.returncode != 0:
+        raise RenderError(f"ffmpeg failed: {done.stderr.strip()[-300:]}")
+    os.remove(picture)
+    os.remove(sound)
+    return time.time() - began, drift
