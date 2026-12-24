@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 SERVER_KEY = f"{SERVER_ADDRESS[0]}:{SERVER_ADDRESS[1]}"
 PERIOD_SELECT_ID = "activity_graph:period"
 PERIOD_KEYS = {key for key, _ in PERIOD_OPTIONS}
-PLAYER_MONTHS_SECONDS = 600  # how often the rank table is counted for players per month
+PLAYER_MONTHS_SECONDS = 600  # how often the all-seasons ranking is counted for players per month
 
 
 class ServerMonitor(commands.Cog):
@@ -271,8 +271,9 @@ class ServerMonitor(commands.Cog):
         if self.last_player_months is not None and now - self.last_player_months < PLAYER_MONTHS_SECONDS:
             return
         self.last_player_months = now
-        first = await self.bot.db_live.count_players_by_month("First Login")
-        last = await self.bot.db_live.count_players_by_month("Last Login")
+        # The all-seasons ranking: a season reset empties the live one mid-month.
+        first = await self.bot.db_history.count_players_by_month("First Login")
+        last = await self.bot.db_history.count_players_by_month("Last Login")
         saved = await self.bot.db_bot.get_player_months(SERVER_KEY)
         rows = month_readings(first, last, saved, month_key(wall, ACTIVITY_UTC_OFFSET))
         await self.bot.db_bot.save_player_months(SERVER_KEY, rows)
