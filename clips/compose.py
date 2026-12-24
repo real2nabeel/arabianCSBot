@@ -1,7 +1,7 @@
 """Turning a raw 1920x1080 spectator recording into the finished clip files.
 
 Layout from ClipsPipeline/format_clips.bat: gameplay over a blurred copy, with a band above the gameplay holding the logo, a
-headline for the moment and kill dots (the logo used to sit bottom-right, under the apps' captions and buttons). Those clips were
+headline for the moment and the kill counter (the logo used to sit bottom-right, under the apps' captions and buttons). Those clips were
 a player's own screen, gameplay 1680 wide and so 945 tall. HLTV playback adds spectator bars: the renderer hides the
 top one (render.hide_spectator_bar), the bottom one is cropped off, and the rest is zoomed to the same 945 height
 (1938 wide, a little more of the sides cut off). If the top bar couldn't be hidden, both bars are cropped and the
@@ -12,6 +12,7 @@ each line on a soft dark background. Writes hq.mp4 (1080x1920 60 fps, for social
 import os, shutil, struct, subprocess, tempfile
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
+from clips import combo
 from clips.select import streak_name
 
 HL = os.path.join(os.path.expanduser(os.environ.get("CLIPS_HL_DIR", "~/.steam/debian-installation/steamapps/common/Half-Life")), "cstrike")
@@ -246,7 +247,7 @@ def feed_states(kills, start, length, offset, featured, tmp, sync=None):
 # ---- the band above the gameplay -----------------------------------------------------------------------------------
 # The only part of the frame that TikTok, Reels and Shorts all leave uncovered: below their top tabs (~250 px) and
 # above the gameplay. Their captions cover the bottom ~450 px and their buttons the right edge of the lower half, so
-# the logo lives here too. Drawn once as a picture; the kill dots are pictures switched on as each kill happens.
+# the logo lives here too. Drawn once as a picture; the kill counter (clips.combo) is laid over it at each kill.
 BAND_FONT = next((p for p in ("/usr/share/fonts/truetype/liberation/LiberationSansNarrow-Bold.ttf",
                               "C:/Windows/Fonts/bahnschrift.ttf", FONT) if os.path.exists(p)), FONT)
 TEXT_FONT = next((p for p in (FONT, "C:/Windows/Fonts/arialbd.ttf") if os.path.exists(p)), FONT)
@@ -265,7 +266,7 @@ def _font(path, size):
 def headline(moments, player):
     """(headline parts, details line) for a clip's moments: the parts are (text, accent) pairs, the accent drawn in
     sand, and the details line is the player. The moment with the highest score names the clip. Kept short: the
-    kill dots count the kills and the post text carries the rest. The weapon shows only when it is the knife."""
+    kill counter counts the kills and the post text carries the rest. The weapon shows only when it is the knife."""
     m = max(moments, key=lambda x: x.get("score", 0))
     kills = int(m.get("kills") or 0)
     tags = set((m.get("extra") or "").split())
@@ -310,8 +311,7 @@ def _clip_text(draw, text, font, width):
     return text.rstrip(" ·") + "…"
 
 
-DOTS_W = 230             # room kept on the right of the headline for the kill dots
-DOTS_LABEL_W = 130       # and on the right of the details line for their "3 / 4"
+COUNTER_W = 230          # room kept on the right of the headline and the details line for the kill counter
 LOGO_SIZE = 116
 
 
@@ -353,37 +353,14 @@ def band_image(parts, details, game_top, logo=LOGO, map_name="de_dust2"):
     name = _fit(d, [("ARABIAN SERVERS", False)], BAND_FONT, 92, 1080 - BAND_X - text_x)
     _shadowed(d, (text_x, BAND_TOP - 8), "ARABIAN SERVERS", name, BAND_WHITE)
     d.text((text_x + 2, BAND_TOP + 86), map_line(map_name), font=_font(TEXT_FONT, 26), fill=SAND)
-    play = _fit(d, parts, BAND_FONT, 60, 1080 - 2 * BAND_X - DOTS_W)
+    play = _fit(d, parts, BAND_FONT, 60, 1080 - 2 * BAND_X - COUNTER_W)
     x = BAND_X
     for text, accent in parts:
         _shadowed(d, (x, play_y(game_top)), text, play, SAND if accent else BAND_WHITE)
         x += d.textlength(text, font=play)
-    room = 1080 - 2 * BAND_X - DOTS_LABEL_W     # the dots' "3 / 4" sits at the right end of this line
+    room = 1080 - 2 * BAND_X - COUNTER_W
     small = _fit(d, [(details, False)], TEXT_FONT, 32, room, smallest=24)
     d.text((BAND_X, game_top - 50), _clip_text(d, details, small, room), font=small, fill=BAND_MUTED)
-    return img
-
-
-def dots_image(filled, total, game_top):
-    """The kill dots, right of the headline: ``filled`` of ``total`` filled, with "filled / total" under them."""
-    img = Image.new("RGBA", (1080, game_top), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    r, gap = 17, 14
-    if total > 6:      # many kills: smaller dots so they keep to their corner
-        r, gap = 12, 8
-    while r > 5 and total * 2 * r + (total - 1) * gap > DOTS_W - 10:   # a round clip can have 10 or more
-        r, gap = r - 1, max(3, gap - 1)
-    x0 = 1080 - BAND_X - total * 2 * r - (total - 1) * gap
-    y = play_y(game_top) + 14
-    for i in range(total):
-        box = (x0 + i * (2 * r + gap), y, x0 + i * (2 * r + gap) + 2 * r, y + 2 * r)
-        if i < filled:
-            d.ellipse(box, fill=SAND)
-        else:
-            d.ellipse(box, outline=(255, 255, 255, 200), width=4)
-    f = _font(TEXT_FONT, 28)
-    label = f"{filled} / {total}"
-    d.text((1080 - BAND_X - d.textlength(label, font=f), game_top - 48), label, font=f, fill=BAND_MUTED)
     return img
 
 
@@ -393,23 +370,6 @@ def kill_times(kills, start, offset, sync=None):
         s = steady(sync)
         return [video_time(s, k["t"]) + FEED_LEAD for k in kills]
     return [k["t"] - start + offset for k in kills]
-
-
-def dot_states(times, length, game_top, tmp):
-    """(from, to, png) for each count of filled dots: none until the first kill, then one more at each kill."""
-    times = sorted(t for t in times if 0 <= t < length)
-    total = len(times)
-    if total < 2:       # a single kill needs no counter
-        return []
-    edges = [0.0] + times + [length]
-    states = []
-    for n, (a, b) in enumerate(zip(edges, edges[1:])):
-        if b <= a:
-            continue
-        path = os.path.join(tmp, f"dots{n:02d}.png")
-        dots_image(n, total, game_top).save(path)
-        states.append((a, b, path))
-    return states
 
 
 def next_kbps(kbps, size):
@@ -492,10 +452,11 @@ def compose(raw, kills, start, out_dir, featured=0, offset=KILL_FEED_DELAY, sync
             f += f"[{last}][{n}:v]overlay=0:0[top];"
             last, n = "top", n + 1
             mine = [k for k in kills if featured and k["k"] == featured]
-            for i, (a, b, p) in enumerate(dot_states(kill_times(mine, start, offset, sync), length, game_top, tmp)):
-                inputs += ["-i", p]
-                f += f"[{last}][{n}:v]overlay=0:0:enable='between(t,{a:.3f},{b:.3f})'[dots{i}];"
-                last, n = f"dots{i}", n + 1
+            for i, (a, b, p) in enumerate(combo.sequences(kill_times(mine, start, offset, sync), length, tmp)):
+                inputs += ["-framerate", str(combo.FPS), "-itsoffset", f"{a:.3f}", "-i", p]
+                f += (f"[{last}][{n}:v]overlay={1080 - BAND_X - combo.RIGHT}:{game_top - combo.H}:eof_action=repeat:"
+                      f"enable='gte(t,{a:.3f})*lt(t,{b:.3f})'[combo{i}];")
+                last, n = f"combo{i}", n + 1
             f += f"[{last}]null[v];"
         else:
             f += f"[1:v]scale=230:-1[logo];[{last}][logo]overlay=W-w-30:H-h-45[v];"

@@ -5,7 +5,7 @@ from unittest import mock
 
 from PIL import Image, ImageFont
 
-from clips import compose
+from clips import combo, compose
 
 
 class TestNextKbps(unittest.TestCase):
@@ -204,25 +204,35 @@ class TestBand(unittest.TestCase):
         parts, details = compose.headline([moment()], "Melo")
         band = compose.band_image(parts, details, top, logo=None)
         self.assertEqual(band.size, (1080, top))
-        self.assertEqual(compose.dots_image(2, 4, top).size, (1080, top))
-
-    def test_many_dots_keep_to_their_corner(self):
-        _, _, _, top = compose.framing(True)
-        for total in (7, 11, 15):
-            img = compose.dots_image(total, total, top)
-            left = img.getbbox()[0]
-            self.assertGreaterEqual(left, 1080 - compose.BAND_X - compose.DOTS_W, total)
-
-    def test_dots_fill_at_each_kill(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            states = compose.dot_states([-1.0, 2.0, 3.5, 5.0, 20.0], 10.0, 488, tmp)
-            self.assertEqual([(a, b) for a, b, _ in states], [(0.0, 2.0), (2.0, 3.5), (3.5, 5.0), (5.0, 10.0)])
-            self.assertTrue(all(os.path.exists(p) for _, _, p in states))
-            self.assertEqual(compose.dot_states([4.0], 10.0, 488, tmp), [])   # one kill: no counter
 
     def test_kill_times_match_the_feed(self):
         kills = [{"t": 105.0}, {"t": 107.5}]
         self.assertEqual(compose.kill_times(kills, 100.0, 0.5), [5.5, 8.0])
+
+
+class TestCombo(unittest.TestCase):
+    def test_settled_number_keeps_to_its_corner(self):
+        for n in (1, 3, 9, 10, 15, 28):
+            img = combo.number(n, 1.0)
+            self.assertLessEqual(img.width / combo.Z, compose.COUNTER_W, n)
+            self.assertEqual(combo.frame(n, n, combo.SETTLE).size, (combo.W, combo.H))
+
+    def test_heats_up_to_the_last_kill(self):
+        self.assertEqual([combo.heat(n, 3) for n in (1, 2, 3)], [0.0, 0.5, 1.0])
+        self.assertEqual(combo.heat(2, 2), 1.0)
+
+    def test_a_sequence_for_each_kill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            seqs = combo.sequences([-1.0, 2.0, 2.25, 5.0, 20.0], 10.0, tmp)
+            self.assertEqual([(a, b) for a, b, _ in seqs], [(2.0, 2.25), (2.25, 5.0), (5.0, 10.0)])
+            counts = [len([f for f in os.listdir(tmp) if f.startswith(os.path.basename(p)[:8])]) for _, _, p in seqs]
+            self.assertEqual(counts, [16, 73, 73])       # cut short by the next kill, then two that settle
+
+    def test_no_counter_for_one_kill_and_same_frame_kills_skip_ahead(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(combo.sequences([4.0], 10.0, tmp), [])
+            seqs = combo.sequences([4.0, 4.0], 6.0, tmp)
+            self.assertEqual([(a, b, os.path.basename(p)) for a, b, p in seqs], [(4.0, 6.0, "combo02_%03d.png")])
 
 
 if __name__ == "__main__":
