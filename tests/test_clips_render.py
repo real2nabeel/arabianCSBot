@@ -1,9 +1,12 @@
+import array
 import os
+import random
 import shutil
 import subprocess
 import tempfile
 import time
 import unittest
+import wave
 from unittest import mock
 
 from PIL import Image
@@ -33,16 +36,39 @@ class TestSyncPoints(unittest.TestCase):
 
 
 class TestSoundOffset(unittest.TestCase):
-    def test_late_markers_are_ignored(self):
-        late = [0, 0.3, 0.1, 0, 0.2, 0.4, 0, 0.1, 0, 0.3]
-        sync = [(i / 10 + 0.5 + x, 100 + i / 10) for i, x in enumerate(late)]
-        offset, drift = render.sound_offset(sync)
-        self.assertAlmostEqual(offset, -99.5)
-        self.assertAlmostEqual(drift, 0.0)
+    """Claps at demo times 100 and 103, in a noisy stereo recording that started at demo time 98.5."""
+
+    def record(self, path, claps):
+        noise, rate = random.Random(1), 48000
+        sound = [noise.gauss(0, 3000) for _ in range(6 * rate)]
+        for at in claps:
+            for i, x in enumerate(render.clap_samples(rate)):
+                sound[int(at * rate) + i] += 9000 * x
+        with wave.open(path, "wb") as w:
+            w.setnchannels(2)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes(array.array("h", (max(-32768, min(32767, int(x))) for x in sound for _ in "lr")).tobytes())
+
+    def offset(self, claps):
+        sync = [(i / 10 + 0.25 * (i % 3), 98.6 + i / 10) for i in range(50)]   # markers: roughly right, some late
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sound.wav")
+            self.record(path, claps)
+            return render.sound_offset(path, sync, (100.0, 103.0))
+
+    def test_lines_up_on_the_claps(self):
+        offset, drift = self.offset([1.5, 4.5])
+        self.assertAlmostEqual(offset, -98.5, delta=0.002)
+        self.assertAlmostEqual(drift, 0.0, delta=0.002)
 
     def test_drift(self):
-        sync = [(i / 10 + (1.0 if i >= 50 else 0.0), 100 + i / 10) for i in range(80)]
-        self.assertAlmostEqual(render.sound_offset(sync)[1], 1.0)
+        self.assertAlmostEqual(self.offset([1.5, 4.7])[1], 0.2, delta=0.002)
+
+    def test_one_clap_is_enough_none_is_an_error(self):
+        self.assertAlmostEqual(self.offset([4.5])[0], -98.5, delta=0.002)
+        with self.assertRaises(render.RenderError):
+            self.offset([])
 
 
 class TestWaitingLimit(unittest.TestCase):

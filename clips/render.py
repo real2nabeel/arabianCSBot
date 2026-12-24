@@ -19,13 +19,17 @@ the demo copy (demo.follow) carries:
   - for the picture, commands that start and stop the movie at the moment's first and last demo second;
   - console-only time markers.
 CS prints them to qconsole.log. In the picture every frame is exactly 1/60 s of the demo. The sound is lined up with it
-by the markers seen while recording it: their clock time against that of ffmpeg's first sample gives the place of the
-moment's start in the sound (sound_offset).
+like film with a clapperboard: the demo copy plays a short chirp (CLAP_SOUND) at two demo times just outside the
+moment, which are then found in the recording (sound_offset). The markers only tell roughly where to look: they reach
+the console up to 0.4 s late, and the sound has a delay of its own on its way to the recording.
 
 Steam lets one account run one game at a time: if the owner is playing elsewhere, Steam asks (inside its main
 window) whether to disconnect that session, and logs "KickingOtherSession". The dialog is never answered: Steam is
 shut down, which cancels the launch, and SteamBusy is raised so the nightly job can try again later.
 """
+import array
+import math
+import operator
 import os
 import re
 import shutil
@@ -34,6 +38,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import wave
 
 from clips import compose, demo
 
@@ -54,7 +59,12 @@ MAX_LATE = 3.0
 FPS = 60
 SOUND_COMMANDS = f"host_framerate 0;stopsound;volume {VOLUME};hud_deathnotice_time 0;cl_showfps 0;echo ==SLOW=="
 PICTURE_COMMANDS = f"host_framerate {1 / FPS:.7f};stopsound;hud_deathnotice_time 0;cl_showfps 0;echo ==SLOW=="
-SOUND_LEAD = 4.0       # start recording the sound this long before the moment (more than MAX_LATE)
+SOUND_LEAD = 5.0       # start recording the sound this long before the moment (MAX_LATE and the first clap fit in it)
+CLAPS = (-1.0, 0.5)    # the claps: this long after the moment's start, and after its end (both are cut off)
+CLAP_SOUND = "clips_clap.wav"
+CLAP_SECONDS, CLAP_HZ, CLAP_RATE = 0.15, (600, 3000), 8000   # a rising chirp; searched for at CLAP_RATE samples/s
+CLAP_SEARCH = 0.8      # seconds around the place the markers give
+CLAP_MATCH = 0.25      # how alike the sound must be (1 = the chirp and nothing else)
 MOVIE_TAIL = 0.2       # film this much past the end, so the last frame is never missing
 DEMO_NAME = "clipsrender"
 # Working files (the demo copy, frames, the recording) go in memory. CS finds them through links in its own folder.
@@ -340,11 +350,52 @@ def sync_points(seen, first):
     return [(round(m[use] - first, 3), m[2]) for m in seen]
 
 
-def sound_offset(sync):
-    """(offset, drift): recording time minus demo time, and how much that changed during the recording (0 when the
-    game kept up). Markers reach the console late, never early, which compose.steady takes out."""
-    offsets = [v - d for v, d in compose.steady(sync)]
-    return statistics.median(offsets), max(offsets) - min(offsets)
+def clap_samples(rate):
+    """The clap at ``rate`` samples a second, -1 to 1."""
+    (f0, f1), n = CLAP_HZ, int(CLAP_SECONDS * rate)
+    return [math.sin(2 * math.pi * (f0 + (f1 - f0) * i / n / 2) * i / rate) * math.sin(math.pi * i / n)
+            for i in range(n)]
+
+
+def write_clap():
+    """The clap as a sound file for CS."""
+    folder = os.path.join(HL, "cstrike", "sound")
+    os.makedirs(folder, exist_ok=True)
+    with wave.open(os.path.join(folder, CLAP_SOUND), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(22050)
+        w.writeframes(array.array("h", (int(30000 * x) for x in clap_samples(22050))).tobytes())
+
+
+def find_clap(path, around):
+    """(time, match 0-1) of the clap in the 16-bit recording ``path``, searched CLAP_SEARCH seconds around ``around``."""
+    with wave.open(path, "rb") as w:
+        rate, channels = w.getframerate(), w.getnchannels()
+        first = max(0, min(int((around - CLAP_SEARCH) * rate), w.getnframes()))
+        w.setpos(first)
+        data = array.array("h", w.readframes(int((2 * CLAP_SEARCH + CLAP_SECONDS) * rate)))
+    step = rate // CLAP_RATE * channels     # average whole groups of samples down to CLAP_RATE, one channel
+    sound = [sum(data[i:i + step]) / step for i in range(0, len(data) - step + 1, step)]
+    clap = clap_samples(CLAP_RATE)
+    n, size, best = len(clap), math.sqrt(sum(x * x for x in clap)), (0.0, 0)
+    for i in range(len(sound) - n + 1):
+        part = sound[i:i + n]
+        power = math.sqrt(sum(map(operator.mul, part, part)))
+        if power > n:     # not silence
+            best = max(best, (abs(sum(map(operator.mul, part, clap))) / (power * size), i))
+    return first / rate + best[1] / CLAP_RATE, best[0]
+
+
+def sound_offset(path, sync, claps):
+    """(offset, drift) of the sound recording ``path``: recording time minus demo time, and how much that changed from
+    the first clap to the last. ``claps``: their demo times; ``sync``: sync_points' markers."""
+    rough = statistics.median(v - d for v, d in compose.steady(sync))
+    found = [(at - t, match) for t in claps for at, match in [find_clap(path, t + rough)]]
+    offsets = [offset for offset, match in found if match >= CLAP_MATCH]
+    if not offsets:
+        raise RenderError("the sound can't be lined up with the picture (no clap found)")
+    return sum(offsets) / len(offsets), offsets[-1] - offsets[0]
 
 
 def _memory_free():
@@ -438,7 +489,7 @@ def markers(lines):
     return [float(m) for line in lines for m in demo.SYNC_RE.findall(line)]
 
 
-def _record_sound(start, length, out, timeout):
+def _record_sound(start, length, claps, out, timeout):
     """Record the sound from about SOUND_LEAD seconds before ``start``. Returns sound_offset's (offset, drift)."""
     game = _Playback(640, 480, start, timeout)
     try:
@@ -471,7 +522,7 @@ def _record_sound(start, length, out, timeout):
     first = first_sample_clock(log)
     if first is None or not seen:
         raise RenderError("the sound can't be lined up with the picture (no time markers)")
-    return sound_offset(sync_points(seen, first))
+    return sound_offset(out, sync_points(seen, first), claps)
 
 
 class _FrameEncoder(threading.Thread):
@@ -560,8 +611,11 @@ def record(make_demo, start, length, out_mkv, start_timeout=400):
     demo_path, frames = _prepare_scratch()
     sound, picture = os.path.join(SCRATCH, "sound.wav"), os.path.join(SCRATCH, "picture.mkv")
     end = start + length
-    make_demo(demo_path, [(start - SLOW_LEAD, SOUND_COMMANDS)], start - SOUND_LEAD, end + 1)
-    offset, drift = _record_sound(start, length, sound, start_timeout)
+    write_clap()
+    claps = (start + CLAPS[0], end + CLAPS[1])
+    make_demo(demo_path, [(start - SLOW_LEAD, SOUND_COMMANDS)] + [(t, f"play {CLAP_SOUND}") for t in claps],
+              start - SOUND_LEAD, end + 1)
+    offset, drift = _record_sound(start, length, claps, sound, start_timeout)
     make_demo(demo_path, [(start - SLOW_LEAD, PICTURE_COMMANDS), (start, "clipmovie"),
                           (end + MOVIE_TAIL, "clipmovieend")], start, None)
     _record_picture(start, length, frames, picture, start_timeout)

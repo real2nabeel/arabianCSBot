@@ -240,8 +240,8 @@ def make_clip(clip, info, done):
         say(f"  {key}: couldn't hide the spectator bar; using the cropped framing")
     raw = os.path.join(render.SCRATCH, "raw.mkv")
     took, drift = render.record(make_demo, clip["start"], length, raw)
-    if drift > 0.2:
-        say(f"  {key}: the game fell {drift:.2f} s behind while the sound was recorded")
+    if abs(drift) > 0.1:
+        say(f"  {key}: the sound drifts {drift:+.2f} s against the picture")
     sync = [(0.0, clip["start"]), (length, clip["end"])]   # every frame is exactly 1/60 s of the demo
     first = clip["moments"][0]
     compose.compose(raw, info["kills"], clip["start"], out_dir + ".part", featured=clip["entity"], sync=sync,
