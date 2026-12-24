@@ -142,6 +142,11 @@ ACTIVITY_REFRESH_SECONDS = _int_env("ACTIVITY_REFRESH_SECONDS", 600)
 ACTIVITY_HISTORY_DAYS = _int_env("ACTIVITY_HISTORY_DAYS", 30)
 ACTIVITY_UTC_OFFSET = _int_env("ACTIVITY_UTC_OFFSET", 3)
 
+# --- Staff reports (cogs/staff_reports.py) ----------------------------------- #
+# Jobs on the host leave JSON reports in this folder (mounted into the container); the bot posts them. Blank: off.
+STAFF_REPORTS_CHANNEL_ID = _int_env("STAFF_REPORTS_CHANNEL_ID")
+STAFF_REPORTS_DIR = os.getenv("STAFF_REPORTS_DIR", "/staff-reports")
+
 # --- Highlight clips (cogs/clips.py) ---------------------------------------- #
 # The host-side job (clips/nightly.py) writes finished clips into CLIPS_DIR (mounted into the container); each
 # is posted to CLIPS_REVIEW_CHANNEL_ID. A 👍 from a member with one of CLIPS_APPROVER_ROLE_IDS (or Administrator)

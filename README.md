@@ -294,6 +294,7 @@ No ProBot settings, messages, or XP are imported automatically.
 | --- | --- |
 | `SERVER_LOG_CHANNEL_ID` | Private staff channel for server events; blank disables event logging |
 | `MOD_LOG_CHANNEL_ID` | Optional separate channel for ban/unban events; blank uses the server log channel |
+| `STAFF_REPORTS_CHANNEL_ID` | Private staff channel for reports left by jobs on the host (`STAFF_REPORTS_HOST_DIR`); blank disables them |
 | `LOG_EXCLUDED_CHANNELS` | Comma-separated channel or category IDs to exclude from message logs, including child threads |
 | `WELCOME_CHANNEL_ID` | Welcome channel; blank disables welcomes |
 | `WELCOME_MESSAGE` | Text with `{mention}`, `{user}`, `{server}`, and `{count}` placeholders; maximum output is 2,000 characters |
