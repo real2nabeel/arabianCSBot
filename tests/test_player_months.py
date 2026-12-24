@@ -1,4 +1,4 @@
-"""Different players per month, counted from the live rank table."""
+"""Different players per month, counted from the all-seasons ranking."""
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest import TestCase, IsolatedAsyncioTestCase
@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 from cogs.server_monitor import ServerMonitor, SERVER_KEY
 from utils.activity import format_player_months, month_key, month_readings, shift_month, valid_month
+from utils.database import Database
 
 
 class MonthHelperTests(TestCase):
@@ -23,7 +24,7 @@ class MonthHelperTests(TestCase):
 
 
 class ReadingTests(TestCase):
-    def test_first_look_saves_this_month_and_new_players_for_the_season(self):
+    def test_first_look_saves_this_month_and_new_players_for_every_month(self):
         rows = month_readings({"2026-08": 3103, "2026-09": 2354, "2026-11": 567},
                               {"2026-09": 2248, "2026-10": 2144, "2026-11": 1285}, {}, "2026-11")
         self.assertEqual(rows, [("2026-08", None, 3103), ("2026-09", None, 2354), ("2026-11", 1285, 567)])
@@ -57,11 +58,12 @@ class TableTests(TestCase):
                  "2026-11": {"players": 1285, "new_players": 567}}
         table, note = format_player_months(saved)
         self.assertEqual(table.splitlines(), [
-            "MONTH      PLAYERS     NEW",
-            "Nov 2026     1,285     567",
-            "Sep 2026         –   2,354",
-            "Aug 2026         –   3,103",
+            "MONTH       TOTAL     NEW  RETURNING",
+            "Nov 2026    1,285     567        718",
+            "Sep 2026        –   2,354          –",
+            "Aug 2026        –   3,103          –",
         ])
+        self.assertIn("new + returning", note)
         self.assertIn("counted since Nov 2026", note)
 
     def test_limit_and_nothing_saved(self):
@@ -72,13 +74,24 @@ class TableTests(TestCase):
         self.assertIsNone(format_player_months({}))
 
 
+class SavingTests(IsolatedAsyncioTestCase):
+    async def test_players_never_drop_but_new_players_are_replaced(self):
+        db = Database({})
+        db.execute = AsyncMock()
+        await db.save_player_months("s", [("2026-12", 1577, 568)])
+        query, params = db.execute.await_args.args
+        self.assertIn("players=GREATEST(", query)
+        self.assertIn("new_players=COALESCE(VALUES(new_players), new_players)", query)
+        self.assertEqual(params, ("s", "2026-12", 1577, 568))
+
+
 class RecordingTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.db_live = SimpleNamespace(count_players_by_month=AsyncMock(
+        self.db_history = SimpleNamespace(count_players_by_month=AsyncMock(
             side_effect=lambda column: {"First Login": {"2026-11": 5}, "Last Login": {"2026-11": 9}}[column]))
         self.db_bot = SimpleNamespace(get_player_months=AsyncMock(return_value={}),
                                       save_player_months=AsyncMock())
-        self.cog = ServerMonitor(SimpleNamespace(db_bot=self.db_bot, db_live=self.db_live))
+        self.cog = ServerMonitor(SimpleNamespace(db_bot=self.db_bot, db_history=self.db_history))
 
     async def test_counted_every_ten_minutes(self):
         wall = datetime(2026, 11, 15, 12, tzinfo=timezone.utc).timestamp()

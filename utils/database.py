@@ -468,16 +468,16 @@ class Database:
     async def save_player_months(self, server_key, rows):
         """``rows``: (month, players or None, new_players or None).
 
-        Counts only ever go up: a later, smaller reading (a player's Last Login
-        moving into the next month, or a season reset) never lowers a month.
+        Players only ever go up: a later, smaller reading (a player's Last Login
+        moving into the next month) never lowers a month. New players are exact
+        on every look, so the latest reading replaces the stored one.
         """
         for month, players, new_players in rows:
             await self.execute(
                 "INSERT INTO player_months (server_key, month, players, new_players) VALUES (%s,%s,%s,%s) "
                 "ON DUPLICATE KEY UPDATE "
                 "players=GREATEST(COALESCE(players, VALUES(players)), COALESCE(VALUES(players), players)), "
-                "new_players=GREATEST(COALESCE(new_players, VALUES(new_players)), "
-                "COALESCE(VALUES(new_players), new_players))",
+                "new_players=COALESCE(VALUES(new_players), new_players)",
                 (server_key, month, players, new_players),
             )
 
