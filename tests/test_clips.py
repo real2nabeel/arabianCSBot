@@ -16,13 +16,13 @@ class TestText(unittest.TestCase):
         self.assertEqual(clips.caption(META, "{player} {oops}", "", ""), "Ace {oops}")
 
     def test_tiktok_draft_dm(self):
-        note, text = clips.tiktok_draft_dm(META, "  1v4 clutch on Dust2 – CS 1.6\n\n#cs16  ")
-        self.assertIn("**Ace – 4 kills in 2.1 s**", note)
-        self.assertEqual(text, "1v4 clutch on Dust2 – CS 1.6\n\n#cs16")     # the caption alone, ready to copy
+        note, text = clips.tiktok_draft_dm(META, "  1v4 clutch on Dust2 | CS 1.6\n\n#cs16  ")
+        self.assertIn("**Ace: 4 kills in 2.1 s**", note)
+        self.assertEqual(text, "1v4 clutch on Dust2 | CS 1.6\n\n#cs16")     # the caption alone, ready to copy
         self.assertEqual(len(clips.tiktok_draft_dm(META, "x" * 3000)[1]), 2000)   # Discord's message limit
 
     def test_title_without_moments_falls_back(self):
-        self.assertEqual(clips.title(META), "Ace – 4 kills in 2.1 s")
+        self.assertEqual(clips.title(META), "Ace: 4 kills in 2.1 s")
         self.assertEqual(len(clips.title({"player": "A" * 120, "summary": "x"})), 100)
 
 
@@ -43,26 +43,26 @@ class TestMomentText(unittest.TestCase):
         return {clips.moment_text(clip(f"k{i}", **kw))[0] for i in range(60)}
 
     def test_knife_multikill(self):
-        self.assertEqual(self.hooks(), {"4 knife kills in 7.9 seconds", "4 knife kills, 7.9 seconds – CS 1.6",
-                                        "Knife only: 4 kills in 7.9 seconds – CS 1.6"})
+        self.assertEqual(self.hooks(), {"4 knife kills in 7.9 seconds", "4 knife kills, 7.9 seconds | CS 1.6",
+                                        "Knife only: 4 kills in 7.9 seconds | CS 1.6"})
 
     def test_clutch_streaks_and_specials(self):
-        self.assertIn("1v4 clutch on Dust2 – CS 1.6", self.hooks(type="clutch", enemies=4, kills=4, weapons=""))
-        self.assertIn("Multi kill with the AWP – CS 1.6",
+        self.assertIn("1v4 clutch on Dust2 | CS 1.6", self.hooks(type="clutch", enemies=4, kills=4, weapons=""))
+        self.assertIn("Multi kill with the AWP | CS 1.6",
                       self.hooks(kills=5, headshots=0, weapons="awp " * 5, start=0, end=4.9))
-        self.assertIn("No-scope AWP kill – CS 1.6", self.hooks(type="special", kills=1, weapons="awp", extra="noscope"))
-        self.assertIn("Quad kill: 4 kills in 7.9 seconds – CS 1.6", self.hooks(weapons="ak47 ak47 deagle m4a1"))
+        self.assertIn("No-scope AWP kill | CS 1.6", self.hooks(type="special", kills=1, weapons="awp", extra="noscope"))
+        self.assertIn("Quad kill: 4 kills in 7.9 seconds | CS 1.6", self.hooks(weapons="ak47 ak47 deagle m4a1"))
 
     def test_round(self):
         self.assertEqual(self.hooks(type="round", kills=8, weapons="ak47 " * 8),
-                         {"8 kills in one round – CS 1.6", "One round, 8 kills – CS 1.6 Dust2",
-                          "8 kills in a single round on Dust2 – CS 1.6"})
+                         {"8 kills in one round | CS 1.6", "One round, 8 kills | CS 1.6 Dust2",
+                          "8 kills in a single round on Dust2 | CS 1.6"})
         self.assertEqual(clips.moment_text(clip(type="round", kills=7))[2], "#multikill")
 
     def test_all_headshots(self):
-        self.assertIn("3 Deagle headshots in 7.9 seconds – CS 1.6",
+        self.assertIn("3 Deagle headshots in 7.9 seconds | CS 1.6",
                       self.hooks(kills=3, headshots=3, weapons="deagle deagle deagle"))
-        self.assertIn("Triple kill, all headshots – CS 1.6 Dust2",
+        self.assertIn("Triple kill, all headshots | CS 1.6 Dust2",
                       self.hooks(kills=3, headshots=3, weapons="ak47 deagle ak47"))
         self.assertEqual(clips.moment_text(clip(kills=3, headshots=3, weapons="ak47 deagle ak47"))[2], "#headshot")
 
@@ -72,7 +72,7 @@ class TestMomentText(unittest.TestCase):
         self.assertEqual(a[2], "#knife")
         for i in range(60):
             for text in clips.moment_text(clip(f"k{i}", type="clutch", enemies=3, kills=2)):
-                self.assertTrue(all(ord(ch) < 0x2000 or ch == "–" for ch in text), text)
+                self.assertTrue(all(ord(ch) < 0x2000 for ch in text), text)
 
     def test_caption_adds_the_moment_hashtag_once(self):
         template = "{hook}\n{question}\n\n{player}\nconnect {server}\n\n{hashtags}"
