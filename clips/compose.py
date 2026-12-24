@@ -12,7 +12,7 @@ each line on a soft dark background. Writes hq.mp4 (1080x1920 60 fps, for social
 import os, shutil, struct, subprocess, tempfile
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
-from clips import combo
+from clips import brighten, combo
 from clips.select import streak_name
 
 HL = os.path.join(os.path.expanduser(os.environ.get("CLIPS_HL_DIR", "~/.steam/debian-installation/steamapps/common/Half-Life")), "cstrike")
@@ -422,6 +422,12 @@ def compose(raw, kills, start, out_dir, featured=0, offset=KILL_FEED_DELAY, sync
         scoped = scope_ranges(zooms, length, to_video)
         shown_bars = bar_ranges(bars, length, to_video)
         f, last, n = "", "0:v", len(states) + 2      # n: the next input number
+        mine = [k for k in kills if featured and k["k"] == featured]
+        times = kill_times(mine, start, offset, sync)
+        lift = brighten.curve(brighten.strength(brighten.light(raw, [t for t in times if t < length], crop)))
+        if lift:                                     # before anything is drawn over the picture
+            f += f"[0:v]{lift}[lit];"
+            last = "lit"
         if scoped:
             scope = os.path.join(tmp, "scope.png")
             scope_image().save(scope)
@@ -451,8 +457,7 @@ def compose(raw, kills, start, out_dir, featured=0, offset=KILL_FEED_DELAY, sync
             inputs += ["-i", band_png]
             f += f"[{last}][{n}:v]overlay=0:0[top];"
             last, n = "top", n + 1
-            mine = [k for k in kills if featured and k["k"] == featured]
-            for i, (a, b, p) in enumerate(combo.sequences(kill_times(mine, start, offset, sync), length, tmp)):
+            for i, (a, b, p) in enumerate(combo.sequences(times, length, tmp)):
                 inputs += ["-framerate", str(combo.FPS), "-itsoffset", f"{a:.3f}", "-i", p]
                 f += (f"[{last}][{n}:v]overlay={1080 - BAND_X - combo.RIGHT}:{game_top - combo.H}:eof_action=repeat:"
                       f"enable='gte(t,{a:.3f})*lt(t,{b:.3f})'[combo{i}];")
