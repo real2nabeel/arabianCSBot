@@ -147,6 +147,16 @@ ACTIVITY_UTC_OFFSET = _int_env("ACTIVITY_UTC_OFFSET", 3)
 STAFF_REPORTS_CHANNEL_ID = _int_env("STAFF_REPORTS_CHANNEL_ID")
 STAFF_REPORTS_DIR = os.getenv("STAFF_REPORTS_DIR", "/staff-reports")
 
+# --- Player reports from the game (cogs/call_reports.py) --------------------- #
+# /calladmin reports, read from the players database. Blank channel: off. The staff role is pinged when no admin is in
+# game or a second player reports the same one; members with one of the staff roles (blank: the ping role) can use the
+# buttons.
+CALL_REPORTS_CHANNEL_ID = _int_env("CALL_REPORTS_CHANNEL_ID")
+CALL_REPORTS_PING_ROLE_ID = _int_env("CALL_REPORTS_PING_ROLE_ID")
+CALL_REPORTS_STAFF_ROLE_IDS = _id_list_env("CALL_REPORTS_STAFF_ROLE_IDS")
+CALL_REPORTS_POLL_SECONDS = max(2, _int_env("CALL_REPORTS_POLL_SECONDS", 5))
+DB_NAME_BANS = os.getenv("DB_NAME_BANS", "bans")
+
 # --- Highlight clips (cogs/clips.py) ---------------------------------------- #
 # The host-side job (clips/nightly.py) writes finished clips into CLIPS_DIR (mounted into the container); each
 # is posted to CLIPS_REVIEW_CHANNEL_ID. A 👍 from a member with one of CLIPS_APPROVER_ROLE_IDS (or Administrator)
