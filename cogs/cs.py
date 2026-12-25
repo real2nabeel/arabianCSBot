@@ -5,7 +5,7 @@ from discord.ext import commands
 from discord.ui import View, button
 
 from utils.embeds import make_embed, BRAND_COLOR
-from utils.constants import SERVER_ADDRESS, SPECTATOR_BOT_NAMES
+from utils.constants import DONATE_LINK, SERVER_ADDRESS, SPECTATOR_BOT_NAMES
 from utils.database import (
     SEARCH_LIMIT, TOP_PAGE_SIZE, WEAPON_COLUMNS, WEAPON_LOOKUP, format_played_time,
 )
@@ -237,6 +237,7 @@ class CsLogic(commands.Cog):
 
         embed.add_field(name="🌍 Website",
                         value="[arabian-servers.com](https://arabian-servers.com)", inline=False)
+        embed.add_field(name="❤️ Support the server", value=DONATE_LINK, inline=False)
 
         embed.set_footer(text="Arabian Servers • Playing since 2013")
         await interaction.followup.send(embed=embed)
@@ -315,6 +316,7 @@ class CsLogic(commands.Cog):
                 description="No players are in the server right now.",
                 color=ARABIAN_COLOR,
             )
+            embed.add_field(name="❤️ Support the server", value=DONATE_LINK, inline=False)
             await interaction.followup.send(embed=embed)
             return
 
@@ -329,6 +331,7 @@ class CsLogic(commands.Cog):
             description=f"```\n{table}```",
             color=discord.Color.green(),
         )
+        embed.add_field(name="❤️ Support the server", value=DONATE_LINK, inline=False)
         embed.set_footer(text=f"{len(players)} player(s) in the current match")
         await interaction.followup.send(embed=embed)
 

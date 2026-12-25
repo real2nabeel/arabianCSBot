@@ -16,7 +16,7 @@ from utils.constants import (
     ACTIVITY_HUMAN_THRESHOLD, ACTIVITY_SUSTAIN_SECONDS, ACTIVITY_REARM_BELOW,
     ACTIVITY_REARM_SECONDS, ACTIVITY_COOLDOWN_SECONDS, AUTO_ROLE_IDS, LEADERBOARD_REFRESH_SECONDS,
     STAFF_ACTIVITY_CHANNEL_ID, ADMIN_FLAG, ACTIVITY_REFRESH_SECONDS, ACTIVITY_HISTORY_DAYS,
-    ACTIVITY_UTC_OFFSET,
+    ACTIVITY_UTC_OFFSET, DONATE_LINK,
 )
 from utils.activity import (
     PERIOD_OPTIONS, AdminTracker, admin_rows, build_series, day_key, format_admin_table,
@@ -115,6 +115,7 @@ class ServerMonitor(commands.Cog):
         embed.add_field(name="👥 Players", value=players)
         embed.add_field(name="Join from your CS console", value=log_code_block(f"connect {SERVER_KEY}"), inline=False)
         embed.add_field(name="🌐 Website", value="[arabian-servers.com](https://arabian-servers.com)", inline=False)
+        embed.add_field(name="❤️ Support the server", value=DONATE_LINK, inline=False)
         if not online and self.last_success is not None:
             embed.add_field(name="Last successful check", value=f"<t:{int(self.last_success)}:R>", inline=False)
         embed.set_footer(text=f"Refreshes every {DASHBOARD_REFRESH_SECONDS}s • Last checked")
