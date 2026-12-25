@@ -295,7 +295,7 @@ No ProBot settings, messages, or XP are imported automatically.
 | `SERVER_LOG_CHANNEL_ID` | Private staff channel for server events; blank disables event logging |
 | `MOD_LOG_CHANNEL_ID` | Optional separate channel for ban/unban events; blank uses the server log channel |
 | `STAFF_REPORTS_CHANNEL_ID` | Private staff channel for reports left by jobs on the host (`STAFF_REPORTS_HOST_DIR`); blank disables them |
-| `CALL_REPORTS_CHANNEL_ID` | Private staff channel for `/calladmin` reports from the game, with buttons to take and close them; blank disables them |
+| `CALL_REPORTS_CHANNEL_ID` | Private staff channel for `/calladmin` reports from the game, with buttons to close them; blank disables them |
 | `CALL_REPORTS_PING_ROLE_ID` | Role pinged when no admin is in game or a second player reports the same one |
 | `CALL_REPORTS_STAFF_ROLE_IDS` | Comma-separated roles that can use the buttons; blank uses the ping role |
 | `LOG_EXCLUDED_CHANNELS` | Comma-separated channel or category IDs to exclude from message logs, including child threads |

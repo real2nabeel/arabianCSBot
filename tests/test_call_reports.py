@@ -58,7 +58,7 @@ class CogTests(IsolatedAsyncioTestCase):
             guild=SimpleNamespace(default_role=object()),
             permissions_for=lambda role: SimpleNamespace(view_channel=self.public))
         self.rows = [report()]
-        self.set_result = {"changed": 1, "status": "taken", "staff_name": "Adm"}
+        self.set_result = {"changed": 1, "status": "handled", "staff_name": "Adm"}
 
         async def fetch_all(query, args=None):
             return self.rows if "FROM call_reports " in query else [ENTRY] if "entries" in query else []
@@ -80,7 +80,7 @@ class CogTests(IsolatedAsyncioTestCase):
         await self.cog.post_changes()
         self.channel.send.assert_awaited_once()
         self.assertIn("<@&9>", self.channel.send.await_args.kwargs["content"])
-        self.assertEqual(len(self.channel.send.await_args.kwargs["view"].children), 3)
+        self.assertEqual(len(self.channel.send.await_args.kwargs["view"].children), 2)
         self.message.edit.assert_not_awaited()
 
     async def test_second_reporter_pings_with_a_reply_once(self):
@@ -99,6 +99,12 @@ class CogTests(IsolatedAsyncioTestCase):
         self.rows = [report(status="false", staff_name="A", staff_via="game", rev=2)]
         await self.cog.post_changes()
         self.assertIsNone(self.message.edit.await_args.kwargs["view"])
+
+    async def test_report_taken_in_game_can_still_be_closed(self):
+        self.rows = [report(status="taken", staff_name="A", staff_via="game")]
+        await self.cog.post_changes()
+        labels = [b.item.label for b in self.channel.send.await_args.kwargs["view"].children]
+        self.assertEqual(labels, ["Handled", "False report"])
 
     async def test_public_channel_is_refused(self):
         self.public = True
@@ -124,19 +130,19 @@ class CogTests(IsolatedAsyncioTestCase):
 
     async def test_buttons_are_for_staff_only(self):
         press = self.interaction(role=3)
-        await self.cog.press(press, 7, "taken")
+        await self.cog.press(press, 7, "handled")
         press.response.send_message.assert_awaited_once()
         self.assertEqual(self.calls(), [])
 
     async def test_button_changes_the_report(self):
         press = self.interaction(role=9)
-        await self.cog.press(press, 7, "taken")
+        await self.cog.press(press, 7, "handled")
         report_id, status, staff = self.calls()[0]
-        self.assertEqual((report_id, status, staff[:3], len(staff)), (7, "taken", "Adm", 31))
+        self.assertEqual((report_id, status, staff[:3], len(staff)), (7, "handled", "Adm", 31))
         press.followup.send.assert_not_awaited()
 
     async def test_button_too_late(self):
         self.set_result = {"changed": 0, "status": "handled", "staff_name": "Other"}
         press = self.interaction(role=9)
-        await self.cog.press(press, 7, "taken")
+        await self.cog.press(press, 7, "handled")
         self.assertIn("Handled already by Other", press.followup.send.await_args.args[0])

@@ -1,8 +1,8 @@
 """Player reports from the game server (/calladmin in game).
 
 The game writes them to the players database (call_reports, call_report_entries). Every few seconds the new and changed
-ones are read: each report is one message in CALL_REPORTS_CHANNEL_ID, edited as things happen, with buttons to take it
-or close it. The staff role is pinged when no admin was on the server, or when a second player reports the same one.
+ones are read: each report is one message in CALL_REPORTS_CHANNEL_ID, edited as things happen, with buttons to close it.
+The staff role is pinged when no admin was on the server, or when a second player reports the same one.
 A blank channel ID turns the cog off, and a channel @everyone can view is refused.
 """
 import asyncio
@@ -90,17 +90,15 @@ def build_view(report):
     if report["status"] not in OPEN:
         return None
     view = discord.ui.View(timeout=None)
-    if report["status"] == "open":
-        view.add_item(ReportButton("taken", report["id"]))
     view.add_item(ReportButton("handled", report["id"]))
     view.add_item(ReportButton("false", report["id"]))
     return view
 
 
 class ReportButton(discord.ui.DynamicItem[discord.ui.Button],
-                   template=r"callreport:(?P<status>taken|handled|false):(?P<id>[0-9]+)"):
+                   template=r"callreport:(?P<status>handled|false):(?P<id>[0-9]+)"):
     """The report is in the button's ID, so buttons keep working after a restart."""
-    LABELS = {"taken": ("Take", discord.ButtonStyle.primary), "handled": ("Handled", discord.ButtonStyle.success),
+    LABELS = {"handled": ("Handled", discord.ButtonStyle.success),
               "false": ("False report", discord.ButtonStyle.secondary)}
 
     def __init__(self, status, report_id):
@@ -244,7 +242,7 @@ class CallReports(commands.Cog):
         return history
 
     async def press(self, interaction, report_id, status):
-        """A button: take or close the report, then update its message."""
+        """A button: close the report, then update its message."""
         allowed = CALL_REPORTS_STAFF_ROLE_IDS or {CALL_REPORTS_PING_ROLE_ID}
         if not any(role.id in allowed for role in getattr(interaction.user, "roles", [])):
             await interaction.response.send_message("Only admins can do this.", ephemeral=True)
