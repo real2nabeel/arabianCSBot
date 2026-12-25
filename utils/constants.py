@@ -34,6 +34,9 @@ SERVER_ADDRESS = (
 # clips and the advert bot. /online leaves them out.
 SPECTATOR_BOT_NAMES = {"arabian-servers.com", "commands /skins /sp /stats"}
 
+# Shown on the /ip and /online cards and the server status card.
+DONATE_LINK = "Any amount helps keep it online, even €1.\n[arabian-servers.com/donate](https://arabian-servers.com/donate)"
+
 # --- MySQL rank databases ------------------------------------------------- #
 # Two schemas live on the same MySQL server, sharing host/credentials:
 #   * the LIVE ranking   (current season)  -> DB_NAME_LIVE   (default "ranks_seasonal")

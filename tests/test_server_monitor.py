@@ -195,6 +195,10 @@ class MonitorTests(IsolatedAsyncioTestCase):
             self.assertEqual(payload["attachments"][0]["filename"], "dd2-top-50.png")
             self.assertEqual(payload["components"][0]["components"][0]["type"], 12)
 
+    def test_status_card_links_to_the_donate_page(self):
+        embed = self.cog.dashboard_embed(None)
+        self.assertIn("https://arabian-servers.com/donate", [f.value for f in embed.fields if "Support" in f.name][0])
+
     def test_offline_card_does_not_show_stale_map_or_count(self):
         self.cog.last_success = 10000
         embed = self.cog.dashboard_embed(None)
